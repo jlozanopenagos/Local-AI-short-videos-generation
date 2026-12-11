@@ -20,6 +20,7 @@ class JobStage(str, Enum):
     THUMBNAILS = "thumbnails"
     CHALKBOARD = "chalkboard"
     DRIVE_UPLOAD = "drive_upload"
+    EXERCISE_JSON = "exercise_json"
 
 
 class JobStatus(str, Enum):

@@ -126,6 +126,7 @@ export interface YouTubeMetadata {
 }
 
 export interface ScriptDetail extends ScriptSummary {
+  assembly_prerequisites?: { voice: boolean; images: boolean }
   story_scenario?: string
   base_setting?: string
   lexical_field?: string
@@ -167,7 +168,7 @@ export interface ScriptUpdatePayload {
   game_archetype?: string
 }
 
-export type JobStage = 'scripts' | 'voice' | 'images' | 'music' | 'thumbnails' | 'assembly' | 'chalkboard' | 'drive_upload'
+export type JobStage = 'scripts' | 'voice' | 'images' | 'music' | 'thumbnails' | 'assembly' | 'chalkboard' | 'drive_upload' | 'exercise_json'
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface JobProgress {
@@ -231,6 +232,7 @@ export interface SheetsSyncStatus {
 }
 
 export interface ValidatedScriptId {
+  assembly_prerequisites?: { voice: boolean; images: boolean }
   id: string
   exists: boolean
   language?: string | null

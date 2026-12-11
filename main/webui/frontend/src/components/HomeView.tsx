@@ -1,341 +1,158 @@
-import React, { useState, useEffect } from 'react'
-import {
-  Sparkles,
-  ArrowRight,
-  Cpu,
-  Layers,
-  LayoutGrid,
-  FileSpreadsheet,
-  Terminal,
-  CheckCircle2,
-  Clock,
-  Film,
-  Layers as LayersIcon
-} from 'lucide-react'
-import type { SystemStatus, ScriptFacets, ScriptSummary, ActiveTab } from '../types'
-import { fetchScriptCatalog, fetchFacets } from '../api'
+import { useEffect, useState } from 'react'
+import { ArrowRight, FileSpreadsheet, Film, Layers, LayoutGrid } from 'lucide-react'
+import type { ActiveTab, Job, ScriptFacets, ScriptSummary } from '../types'
+import { fetchFacets, fetchScriptCatalog } from '../api'
 
 interface HomeViewProps {
-  system: SystemStatus | null
+  jobs: Job[]
+  jobsUpdatedAt: Date | null
+  jobsError: boolean
+  onRefreshJobs: () => void
   onNavigate: (tab: ActiveTab) => void
+  onOpenReadyCatalog: () => void
+  onOpenJob: (jobId: string) => void
   onSelectScript: (scriptId: string) => void
 }
 
-export const HomeView: React.FC<HomeViewProps> = ({
-  system,
-  onNavigate,
-  onSelectScript,
-}) => {
+export function HomeView({
+  jobs, jobsUpdatedAt, jobsError, onRefreshJobs, onNavigate, onOpenReadyCatalog, onOpenJob, onSelectScript,
+}: HomeViewProps) {
+  const [ready, setReady] = useState<{ items: ScriptSummary[]; total: number; updatedAt: Date } | null>(null)
   const [facets, setFacets] = useState<ScriptFacets | null>(null)
-  const [readyScripts, setReadyScripts] = useState<ScriptSummary[]>([])
+  const [request, setRequest] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    let isMounted = true
-    const loadHomeData = async () => {
-      setLoading(true)
-      try {
-        const [facetsData, readyCatalog] = await Promise.all([
-          fetchFacets().catch(() => null),
-          fetchScriptCatalog({ pageSize: 6, stageFilter: 'ready_for_assembly' }).catch(() => null),
-        ])
-        if (!isMounted) return
-        if (facetsData) setFacets(facetsData)
-        if (readyCatalog && Array.isArray((readyCatalog as any).items)) {
-          setReadyScripts((readyCatalog as any).items)
-        }
-      } catch (err) {
-        console.error('Failed to load home metrics:', err)
-      } finally {
-        if (isMounted) setLoading(false)
-      }
-    }
-    loadHomeData()
-    return () => {
-      isMounted = false
-    }
-  }, [])
+    let current = true
+    setLoading(true)
+    fetchFacets().then((data) => { if (current) setFacets(data) }).catch(() => { if (current) setFacets(null) })
+    fetchScriptCatalog({ pageSize: 3, stageFilter: 'ready_for_assembly' })
+      .then(({ items, total }) => {
+        if (!current) return
+        setReady({ items, total, updatedAt: new Date() })
+        setFailed(false)
+      })
+      .catch(() => { if (current) setFailed(true) })
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [request])
 
-  const comfyOnline = system?.comfyui?.status === 'online' || (system as any)?.comfy?.status === 'online'
-  const llmOnline = system?.llm?.status === 'online'
-
-  const totalScripts = facets?.total ?? 1225
-  const completedCount = facets?.stage_counts?.complete ?? 0
-  const readyAssemblyCount = facets?.stage_counts?.ready_for_assembly ?? 0
+  const activeJobs = jobs.filter(({ status }) => status === 'queued' || status === 'running')
+  const runningJobs = activeJobs.filter(({ status }) => status === 'running')
+  const recentFailure = jobs.filter(({ status }) => status === 'failed')
+    .reduce<Job | undefined>((latest, job) =>
+      !latest || (job.finished_at ?? job.created_at) > (latest.finished_at ?? latest.created_at) ? job : latest, undefined)
+  const attentionJobs = [...runningJobs, ...activeJobs.filter(({ status }) => status === 'queued')].slice(0, 2)
+  if (recentFailure) attentionJobs.push(recentFailure)
 
   return (
-    <section className="home-container" aria-label="Shorts studio homepage">
-      {/* Hero Welcome Card */}
-      <div className="home-hero-card">
-        <div className="home-hero-badge">
-          <Sparkles size={14} />
-          <span>local AI video production workspace</span>
+    <section className="home-container" aria-labelledby="studio-heading">
+      <header className="studio-overview">
+        <div>
+          <h1 id="studio-heading">Shorts Studio</h1>
+          <p>Produce and assemble multilingual language-learning shorts.</p>
+          <button className="btn btn-primary" onClick={() => onNavigate('dashboard')}>
+            Open Script Catalog <ArrowRight size={16} aria-hidden="true" />
+          </button>
         </div>
-        <h1 className="home-hero-title">
-          Shorts studio — automated video pipeline
-        </h1>
-        <p className="home-hero-desc">
-          High-efficiency local orchestration for multilingual educational shorts. Generate spoken dialogues,
-          synthesize multi-character voices, diffuse 2D scene artwork in ComfyUI, and assemble vertical videos in bulk.
-        </p>
+        <dl className="studio-counts">
+          <div><dt>Scripts indexed</dt><dd>{facets?.total.toLocaleString() ?? '—'}</dd></div>
+          <div><dt>Completed shorts</dt><dd>{facets?.stage_counts.complete.toLocaleString() ?? '—'}</dd></div>
+          <div><dt>Ready to assemble</dt><dd>{!failed && ready ? ready.total.toLocaleString() : '—'}</dd></div>
+        </dl>
+      </header>
 
-        <div className="home-hero-actions">
-          <button
-            className="btn btn-primary"
-            onClick={() => onNavigate('dashboard')}
-          >
-            <span>explore script catalog</span>
-            <ArrowRight size={15} />
-          </button>
-          <button
-            className="btn btn-outline"
-            onClick={() => onNavigate('bingo')}
-          >
-            <LayoutGrid size={15} />
-            <span>asset bingo matrix</span>
-          </button>
-          <button
-            className="btn btn-outline"
-            onClick={() => onNavigate('mass-creation')}
-          >
-            <LayersIcon size={15} />
-            <span>mass asset creation</span>
-          </button>
-          <button
-            className="btn btn-outline"
-            onClick={() => onNavigate('sheets')}
-          >
-            <FileSpreadsheet size={15} />
-            <span>Google Sheets sync</span>
-          </button>
-        </div>
+      <div className="studio-work">
+        <section className="studio-assembly" aria-labelledby="assembly-heading">
+          <div className="studio-section-heading">
+            <h2 id="assembly-heading"><Film size={20} aria-hidden="true" /> Ready for assembly{ready ? ` (${ready.total})` : ''}</h2>
+            <button className="btn btn-outline btn-sm" onClick={onOpenReadyCatalog}>
+              View all ready scripts <ArrowRight size={15} aria-hidden="true" />
+            </button>
+          </div>
+          {loading && <p role="status">Checking assembly readiness…</p>}
+          {!loading && failed && (
+            <div className="studio-section-heading">
+              <p role="status">{ready ? `Could not refresh readiness. Last checked at ${ready.updatedAt.toLocaleTimeString()}.` : 'Could not load scripts ready for assembly.'}</p>
+              <button className="btn btn-outline btn-sm" onClick={() => setRequest((value) => value + 1)}>Retry</button>
+            </div>
+          )}
+          {ready?.items.length === 0 && !failed && !loading && (
+            <div className="studio-idle">
+              <p>No scripts are waiting for assembly.</p>
+              <button className="btn btn-outline btn-sm" onClick={() => onNavigate('bingo')}>Find missing assets</button>
+            </div>
+          )}
+          {ready && ready.items.length > 0 && (
+            <ul className="studio-ready-list">
+              {ready.items.map((script) => (
+                <li key={script.script_id}>
+                  <button type="button" className="studio-script" onClick={() => onSelectScript(script.script_id)}>
+                    <span>
+                      <strong>{script.title || script.topic || script.script_id}</strong>
+                      <small>{script.language} · {script.type.replace(/_/g, ' ')} · {script.script_id}</small>
+                    </span>
+                    <ArrowRight size={18} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="studio-queue" aria-labelledby="studio-queue-heading">
+          <div className="studio-section-heading">
+            <h2 id="studio-queue-heading">Production queue</h2>
+            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('jobs')}>Open queue</button>
+          </div>
+          {jobsError && (
+            <div className="studio-idle">
+              <p role="status">{jobsUpdatedAt ? `Could not refresh jobs. Last updated at ${jobsUpdatedAt.toLocaleTimeString()}.` : 'Could not load jobs.'}</p>
+              <button className="btn btn-outline btn-sm" onClick={onRefreshJobs}>Retry</button>
+            </div>
+          )}
+          {!jobsUpdatedAt && !jobsError && <p role="status">Loading jobs…</p>}
+          {jobsUpdatedAt && !jobsError && (
+            <p>{activeJobs.length ? `${runningJobs.length} running · ${activeJobs.length - runningJobs.length} queued` : 'No jobs running or queued.'}</p>
+          )}
+          {attentionJobs.length > 0 && (
+            <ul className="studio-job-list">
+              {attentionJobs.map((job) => (
+                <li key={job.job_id}>
+                  <div>
+                    <strong>{job.stage.replace(/_/g, ' ')} · <span className={job.status === 'failed' ? 'studio-job-failed' : undefined}>{job.status}</span></strong>
+                    <small>{job.script_ids.length === 1 ? job.script_ids[0] : `${job.script_ids.length} scripts`} · Job #{job.job_id}</small>
+                  </div>
+                  <button className="btn btn-outline btn-sm" aria-label={`View logs for job ${job.job_id}`}
+                    onClick={() => onOpenJob(job.job_id)}>View logs</button>
+                  {job.status === 'running' && job.progress?.total > 0 && (
+                    <div className="studio-job-progress">
+                      <progress aria-label={`Progress for job ${job.job_id}`} value={job.progress.current} max={job.progress.total} />
+                      <small>{job.progress.current} / {job.progress.total}</small>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
 
-      {/* KPI Stats Grid */}
-      <div className="home-kpi-grid">
-        <div className="home-kpi-card">
-          <div className="home-kpi-icon" style={{ background: 'var(--accent-subtle)', color: 'var(--accent)' }}>
-            <Cpu size={22} />
-          </div>
-          <div className="home-kpi-content">
-            <span className="home-kpi-value">{totalScripts.toLocaleString()}</span>
-            <span className="home-kpi-label">total scripts indexed</span>
-          </div>
-        </div>
-
-        <div className="home-kpi-card">
-          <div className="home-kpi-icon" style={{ background: 'var(--success-bg)', color: 'var(--success)' }}>
-            <CheckCircle2 size={22} />
-          </div>
-          <div className="home-kpi-content">
-            <span className="home-kpi-value">{completedCount.toLocaleString()}</span>
-            <span className="home-kpi-label">completed short videos</span>
-          </div>
-        </div>
-
-        <div className="home-kpi-card">
-          <div className="home-kpi-icon" style={{ background: 'var(--sand-subtle)', color: 'var(--sand)' }}>
-            <Clock size={22} />
-          </div>
-          <div className="home-kpi-content">
-            <span className="home-kpi-value">{readyAssemblyCount.toLocaleString()}</span>
-            <span className="home-kpi-label">ready for video assembly</span>
-          </div>
-        </div>
-
-        <div className="home-kpi-card">
-          <div
-            className="home-kpi-icon"
-            style={{
-              background: comfyOnline && llmOnline ? 'var(--success-bg)' : 'var(--warning-bg)',
-              color: comfyOnline && llmOnline ? 'var(--success)' : 'var(--warning)',
-            }}
-          >
-            <Film size={22} />
-          </div>
-          <div className="home-kpi-content">
-            <span className="home-kpi-value" style={{ fontSize: '18px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span className={`status-dot ${comfyOnline ? 'online' : 'offline'}`} />
-              <span>{comfyOnline ? 'online' : 'offline'}</span>
-            </span>
-            <span className="home-kpi-label">
-              ComfyUI {comfyOnline ? ':8188' : ''} • Gemma {llmOnline ? ':8080' : 'standby'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Core Workflow Cards Grid */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <h2 className="home-section-title">
-          <span>production workflows</span>
-        </h2>
-
-        <div className="home-workflow-grid">
-          {/* Card 1: Script Catalog */}
-          <div className="home-workflow-card" onClick={() => onNavigate('dashboard')}>
-            <div className="home-workflow-top">
-              <div className="home-workflow-icon-wrap" style={{ background: 'var(--accent-subtle)', color: 'var(--accent)' }}>
-                <Cpu size={22} />
-              </div>
-              <h3 className="home-workflow-heading">script catalog</h3>
-              <p className="home-workflow-desc">
-                Browse, search, and inspect 1,225+ scripts across English, Spanish, French, and Italian. Edit dialogues, chalkboard exercises, and scene prompts.
-              </p>
-            </div>
-            <span className="home-workflow-arrow">
-              <span>open catalog</span>
-              <ArrowRight size={14} />
-            </span>
-          </div>
-
-          {/* Card 2: Asset Bingo Matrix (New Visual Pipeline Tracker) */}
-          <div className="home-workflow-card" onClick={() => onNavigate('bingo')}>
-            <div className="home-workflow-top">
-              <div className="home-workflow-icon-wrap" style={{ background: 'var(--success-bg)', color: 'var(--success)' }}>
-                <LayoutGrid size={22} />
-              </div>
-              <h3 className="home-workflow-heading">asset bingo matrix</h3>
-              <p className="home-workflow-desc">
-                High-density 5-color visual tracker. Monitor script, voice, images, thumbnail, and video assembly progression across all 1,225+ IDs.
-              </p>
-            </div>
-            <span className="home-workflow-arrow">
-              <span>open bingo matrix</span>
-              <ArrowRight size={14} />
-            </span>
-          </div>
-
-          {/* Card 3: Mass Asset Creation */}
-          <div className="home-workflow-card" onClick={() => onNavigate('mass-creation')}>
-            <div className="home-workflow-top">
-              <div className="home-workflow-icon-wrap" style={{ background: 'var(--sand-subtle)', color: 'var(--sand)' }}>
-                <Layers size={22} />
-              </div>
-              <h3 className="home-workflow-heading">mass asset creation</h3>
-              <p className="home-workflow-desc">
-                Batch render scene illustrations, hybrid ElevenLabs &amp; Qwen3-TTS voice narration, title thumbnails, or game chalkboard typography across targeted script IDs.
-              </p>
-            </div>
-            <span className="home-workflow-arrow">
-              <span>start mass run</span>
-              <ArrowRight size={14} />
-            </span>
-          </div>
-
-          {/* Card 3: Google Sheets Sync */}
-          <div className="home-workflow-card" onClick={() => onNavigate('sheets')}>
-            <div className="home-workflow-top">
-              <div className="home-workflow-icon-wrap" style={{ background: 'var(--success-bg)', color: 'var(--success)' }}>
-                <FileSpreadsheet size={22} />
-              </div>
-              <h3 className="home-workflow-heading">Google Sheets sync</h3>
-              <p className="home-workflow-desc">
-                Fetch script edits directly from remote Google Sheets, purge stale CSV files, review side-by-side diffs, and automatically update local state JSONs.
-              </p>
-            </div>
-            <span className="home-workflow-arrow">
-              <span>synchronize sheets</span>
-              <ArrowRight size={14} />
-            </span>
-          </div>
-
-          {/* Card 4: Queue & Console */}
-          <div className="home-workflow-card" onClick={() => onNavigate('jobs')}>
-            <div className="home-workflow-top">
-              <div className="home-workflow-icon-wrap" style={{ background: 'var(--accent-subtle)', color: 'var(--accent)' }}>
-                <Terminal size={22} />
-              </div>
-              <h3 className="home-workflow-heading">queue & console</h3>
-              <p className="home-workflow-desc">
-                Monitor running worker processes, cancel active batch tasks, and stream real-time logging output from the pipeline execution engine.
-              </p>
-            </div>
-            <span className="home-workflow-arrow">
-              <span>view console</span>
-              <ArrowRight size={14} />
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Ready for Assembly Spotlight */}
-      <div className="home-spotlight-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-          <div>
-            <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-main)' }}>
-              ready for assembly spotlight
-            </h3>
-            <p style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
-              scripts that have both voice and scene images completed, ready for final video compilation.
-            </p>
-          </div>
-          <button className="btn btn-outline btn-sm" onClick={() => onNavigate('dashboard')}>
-            <span>view all in catalog</span>
-            <ArrowRight size={13} />
+      <section className="studio-shortcuts" aria-labelledby="studio-tools-heading">
+        <h2 id="studio-tools-heading">Production tools</h2>
+        <div>
+          <button type="button" onClick={() => onNavigate('bingo')}>
+            <LayoutGrid size={19} aria-hidden="true" /><span><strong>Asset Readiness</strong><small>Find gaps in audio, images, and thumbnails.</small></span>
+          </button>
+          <button type="button" onClick={() => onNavigate('mass-creation')}>
+            <Layers size={19} aria-hidden="true" /><span><strong>Mass Creation</strong><small>Queue a production stage for multiple scripts.</small></span>
+          </button>
+          <button type="button" onClick={() => onNavigate('sheets')}>
+            <FileSpreadsheet size={19} aria-hidden="true" /><span><strong>Sheets Sync</strong><small>Import script and thumbnail title revisions.</small></span>
           </button>
         </div>
-
-        {loading ? (
-          <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-            loading studio spotlight...
-          </div>
-        ) : readyScripts.length === 0 ? (
-          <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-            no scripts currently waiting for assembly. all assembled or awaiting audio/images.
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="scripts-table">
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>topic / title</th>
-                  <th>language / format</th>
-                  <th>status</th>
-                  <th>action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {readyScripts.map((s) => (
-                  <tr key={s.script_id} onClick={() => onSelectScript(s.script_id)}>
-                    <td>
-                      <strong className="icon-sand" style={{ fontFamily: 'var(--font-mono)' }}>
-                        {s.script_id}
-                      </strong>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{s.title || s.topic}</div>
-                    </td>
-                    <td>
-                      <span style={{ textTransform: 'capitalize' }}>{s.language}</span> /{' '}
-                      <span className="brand-badge badge-sand" style={{ fontSize: '10.5px' }}>
-                        {s.type}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="stage-badge stage-done">
-                        Ready for assembly
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-outline btn-sm"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onSelectScript(s.script_id)
-                        }}
-                      >
-                        Inspect
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      </section>
     </section>
   )
 }

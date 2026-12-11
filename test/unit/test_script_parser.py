@@ -55,6 +55,18 @@ class TestScriptParser(unittest.TestCase):
         self.assertEqual(cleaned, "PERSON_ONE : We only have four minutes left!")
         self.assertEqual(emotion, "Panicked")
 
+    def test_clean_text_preserves_spoken_parenthetical_aside_without_emotion_leak(self):
+        raw = (
+            'Here’s the trick: "Pair" and "pear" are homophones; '
+            'they both use the exact same "air" sound '
+            '(don\'t let the spelling of pear trick you into saying "ear!").'
+        )
+        cleaned, emotion = clean_text_and_extract_emotions(raw)
+        self.assertIsNone(emotion)
+        self.assertIn('don\'t let the spelling of pear trick you into saying "ear!"', cleaned)
+        self.assertNotIn("(", cleaned)
+        self.assertNotIn("!.", cleaned)
+
     def test_parse_sections_from_json(self):
         raw = """{
             "title": "Test Title",

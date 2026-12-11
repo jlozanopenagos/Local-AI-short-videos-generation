@@ -24,7 +24,11 @@ except (ImportError, ModuleNotFoundError):
 
 from ..core.audio_processor import concatenate_audios, enforce_learner_pace_safety_net
 from ..core.script_parser import extract_language_from_label, get_script_segments
-from ..core.stress_enhancer import normalize_multiple_choice_options_for_tts
+from ..core.stress_enhancer import (
+    enhance_stress_text_for_tts,
+    normalize_homophones_for_tts,
+    normalize_multiple_choice_options_for_tts,
+)
 from ..voice.common.engine import resolve_voice_context
 from ..voice.common.punctuation import prepare_tts_prosody_text
 from .catalog import ElevenLabsVoiceCatalog
@@ -175,13 +179,30 @@ def synthesize_script_voice_elevenlabs(
 
         voice_entry = voice_assignments[speaker]
         normalized_text = normalize_multiple_choice_options_for_tts(seg["text"], language=clean_language)
+        homophone_text = normalize_homophones_for_tts(
+            normalized_text,
+            language=clean_language,
+            context_text=str(script_data.get("script_text") or ""),
+        )
+        if homophone_text != normalized_text:
+            normalized_text = homophone_text
+            print(f"  [ElevenLabs Homophone Normalized]: '{normalized_text}'")
+
+        enhanced_text, detected_stress_words = enhance_stress_text_for_tts(
+            normalized_text,
+            language=clean_language,
+        )
+        if enhanced_text != normalized_text or detected_stress_words:
+            normalized_text = enhanced_text
+            print(f"  [ElevenLabs Stress Enhanced]: '{normalized_text}' (Target words: {detected_stress_words})")
+
         prosody_text, prosody_flags = prepare_tts_prosody_text(
             text=normalized_text,
             raw_text=raw_text,
             language=clean_language,
             video_type=video_type,
             section=sec_name,
-            is_stress_vital=False,
+            is_stress_vital=bool(detected_stress_words),
             use_option_micro_pauses=type_profile.use_option_micro_pauses,
             option_micro_pause_sec=type_profile.pauses.option_micro_pause,
             enforce_inverted_punctuation=lang_profile.enforce_inverted_punctuation,

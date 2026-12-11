@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Navbar } from './components/Navbar'
 import { HomeView } from './components/HomeView'
 import { ScriptList } from './components/ScriptList'
@@ -17,6 +17,11 @@ export function App() {
     return (saved === 'light' || saved === 'dark') ? saved : 'dark'
   })
   const [system, setSystem] = useState<SystemStatus | null>(null)
+  const [catalogOpened, setCatalogOpened] = useState(false)
+  const [readyCatalogRequest, setReadyCatalogRequest] = useState(0)
+  const [jobsUpdatedAt, setJobsUpdatedAt] = useState<Date | null>(null)
+  const [jobsError, setJobsError] = useState(false)
+  const jobsRequest = useRef(0)
   const [jobs, setJobs] = useState<Job[]>([])
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
@@ -41,11 +46,15 @@ export function App() {
   }, [])
 
   const loadJobs = useCallback(async () => {
+    const request = ++jobsRequest.current
     try {
       const data = await fetchJobs()
+      if (request !== jobsRequest.current) return
       setJobs(data)
+      setJobsUpdatedAt(new Date())
+      setJobsError(false)
     } catch {
-      // Backend error
+      if (request === jobsRequest.current) setJobsError(true)
     }
   }, [])
 
@@ -101,6 +110,17 @@ export function App() {
     document.title = tabTitles[activeTab] || 'Shorts studio — AI video pipeline'
   }, [activeTab, selectedScriptId])
 
+  const navigate = (tab: ActiveTab) => {
+    if (tab === 'dashboard') setCatalogOpened(true)
+    if (tab === 'jobs' || tab === 'home') void loadJobs()
+    setActiveTab(tab)
+  }
+
+  const openReadyCatalog = () => {
+    setReadyCatalogRequest((request) => request + 1)
+    navigate('dashboard')
+  }
+
   const handleJobStarted = (jobId: string) => {
     setSelectedJobId(jobId)
     setActiveTab('jobs')
@@ -114,11 +134,11 @@ export function App() {
   }
 
   return (
-    <div className="app-container">
+    <div className="app-container" data-workspace={activeTab}>
       <Navbar
         system={system}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={navigate}
         onRefreshSystem={loadSystem}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -128,16 +148,23 @@ export function App() {
         {activeTab === 'home' && (
           <div>
             <HomeView
-              system={system}
-              onNavigate={(tab) => setActiveTab(tab)}
+              jobs={jobs}
+              jobsUpdatedAt={jobsUpdatedAt}
+              jobsError={jobsError}
+              onRefreshJobs={loadJobs}
+              onNavigate={navigate}
+              onOpenReadyCatalog={openReadyCatalog}
+              onOpenJob={handleJobStarted}
               onSelectScript={(id) => setSelectedScriptId(id)}
             />
           </div>
         )}
 
-        {activeTab === 'dashboard' && (
-          <div>
+        {catalogOpened && (
+          <div hidden={activeTab !== 'dashboard'}>
             <ScriptList
+              active={activeTab === 'dashboard'}
+              readyCatalogRequest={readyCatalogRequest}
               onSelectScript={(id) => setSelectedScriptId(id)}
               onJobStarted={handleJobStarted}
             />
@@ -154,6 +181,8 @@ export function App() {
           <div>
             <JobQueueView
               jobs={jobs}
+              updatedAt={jobsUpdatedAt}
+              loadFailed={jobsError}
               selectedJobId={selectedJobId}
               onSelectJob={(id) => setSelectedJobId(id)}
               onRefresh={loadJobs}

@@ -19,6 +19,7 @@ from .models import LanguageVoiceProfile, VoiceBankEntry
 
 # Listening & acoustic-audit feedback: keep these available only for explicit casts and fallback.
 _NARRATOR_FALLBACK_SPEAKERS = frozenset({
+    "en_f_us_host_01",               # Retired: harsh/unpleasant voice on EG95.
     "en_m_intimate_storyteller_09",  # Too understated / low HNR on games.
     "en_m_us_host_01",              # Delivery sounded shouted.
     "it_m_intimate_storyteller_09",  # Low HNR / raspy on games.

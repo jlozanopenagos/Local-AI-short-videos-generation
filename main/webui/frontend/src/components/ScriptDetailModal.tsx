@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   X,
   Image as ImageIcon,
@@ -65,6 +65,22 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
   const [detail, setDetail] = useState<ScriptDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'storyboard' | 'overview' | 'youtube' | 'media'>('storyboard')
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const reviewRef = useRef<HTMLElement>(null)
+  const [reviewStage, setReviewStage] = useState<JobStage | null>(null)
+  const [replaceExisting, setReplaceExisting] = useState(false)
+  const [jobError, setJobError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    const opener = document.activeElement
+    dialog?.showModal()
+    return () => {
+      dialog?.close()
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
+    }
+  }, [])
+
   const [triggeringStage, setTriggeringStage] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
@@ -123,17 +139,6 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
   const [showElevenLabsKeyModal, setShowElevenLabsKeyModal] = useState(false)
   const [elevenLabsKeyInput, setElevenLabsKeyInput] = useState('')
   const [savingElevenLabsKey, setSavingElevenLabsKey] = useState(false)
-
-  // Escape key listener for image lightbox
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && enlargedImage) {
-        setEnlargedImage(null)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [enlargedImage])
 
   const isGameScript =
     detail?.video_type?.toUpperCase() === 'GAME' ||
@@ -233,10 +238,23 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
     }
   }
 
+  useEffect(() => {
+    if (reviewStage) reviewRef.current?.focus()
+  }, [reviewStage])
+
+  const reviewRun = (stage: JobStage) => {
+    setReviewStage(stage)
+    setReplaceExisting(false)
+    setJobError(null)
+  }
+
   const handleRunStage = async (stage: JobStage) => {
+    setJobError(null)
     setTriggeringStage(stage)
     try {
-      const options: Record<string, any> = { force: true }
+      const force = replaceExisting || (stage === 'voice' && voiceRecast)
+      const options: Record<string, unknown> = { force }
+      if (stage === 'assembly') options.skip_existing = !force
       if (stage === 'images' && (editGeneralPrompt.trim() || (detail?.general_prompt || '').trim())) {
         options.preserve_general_prompt = true
       }
@@ -249,7 +267,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
       onJobStarted(job.job_id)
       onClose()
     } catch (err) {
-      alert(`Could not start ${stage}: ${err instanceof Error ? err.message : String(err)}`)
+      setJobError(`Could not queue ${stage}: ${err instanceof Error ? err.message : String(err)}. Try again.`)
     } finally {
       setTriggeringStage(null)
     }
@@ -677,6 +695,9 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
     }
   }
 
+  const assemblyVoice = detail?.assembly_prerequisites?.voice ?? detail?.has_voice
+  const assemblyImages = detail?.assembly_prerequisites?.images ?? detail?.has_images
+
   const handleResetEditor = () => {
     if (detail) {
       populateEditorState(detail)
@@ -687,9 +708,15 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose}>
+    <dialog ref={dialogRef} className="modal-content" aria-label={`Script details for ${scriptId}`}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (enlargedImage) setEnlargedImage(null)
+        else if (showGeminiKeyModal) setShowGeminiKeyModal(false)
+        else if (showElevenLabsKeyModal) setShowElevenLabsKeyModal(false)
+        else if (!triggeringStage) onClose()
+      }}>
+        <button className="modal-close" aria-label="Close script details" onClick={onClose}>
           <X size={20} />
         </button>
 
@@ -729,7 +756,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
               <button
                 className={`btn btn-sm ${detail.stages.scripts === 'done' ? 'btn-outline' : 'btn-primary'}`}
                 disabled={triggeringStage !== null || generatingScript}
-                onClick={() => handleRunStage('scripts')}
+                onClick={() => reviewRun('scripts')}
                 title="generate or redo script dialogues (stage A)"
               >
                 <FileText size={13} />
@@ -738,7 +765,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
               <button
                 className={`btn btn-sm ${detail.stages.voice === 'done' ? 'btn-outline' : 'btn-primary'}`}
                 disabled={triggeringStage !== null || generatingScript}
-                onClick={() => handleRunStage('voice')}
+                onClick={() => reviewRun('voice')}
                 title="generate voiceover narration (stage B)"
               >
                 <Mic size={13} />
@@ -747,7 +774,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
               <button
                 className={`btn btn-sm ${detail.stages.images === 'done' ? 'btn-outline' : 'btn-primary'}`}
                 disabled={triggeringStage !== null}
-                onClick={() => handleRunStage('images')}
+                onClick={() => reviewRun('images')}
                 title="generate scene images (stage C)"
               >
                 <ImageIcon size={13} />
@@ -756,7 +783,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
               <button
                 className={`btn btn-sm ${detail.stages.thumbnails === 'done' ? 'btn-outline' : 'btn-primary'}`}
                 disabled={triggeringStage !== null}
-                onClick={() => handleRunStage('thumbnails')}
+                onClick={() => reviewRun('thumbnails')}
                 title="generate thumbnail card (stage F)"
               >
                 <Sparkles size={13} />
@@ -765,7 +792,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
               <button
                 className={`btn btn-sm ${detail.stages.assembly === 'done' ? 'btn-outline' : 'btn-success'}`}
                 disabled={triggeringStage !== null}
-                onClick={() => handleRunStage('assembly')}
+                onClick={() => reviewRun('assembly')}
                 title="assemble final short video (stage G)"
               >
                 <Film size={13} />
@@ -823,6 +850,31 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
                 )}
               </div>
             </div>
+
+            {reviewStage && (
+              <section ref={reviewRef} tabIndex={-1} className="job-review" aria-label="Review job">
+                <strong>Review {reviewStage === 'assembly' ? 'video assembly' : reviewStage} for 1 script</strong>
+                {reviewStage === 'assembly' && !(assemblyVoice && assemblyImages) &&
+                  <p>Missing {(!assemblyVoice && !assemblyImages) ? 'voice audio and scene images' : (!assemblyVoice ? 'voice audio' : 'scene images')}.</p>}
+                {reviewStage === 'voice' && estimatedVoiceCredits &&
+                  <p>Estimated voice cost: {estimatedVoiceCredits.credits.toLocaleString()} credits.</p>}
+                <label>
+                  <input type="checkbox" checked={replaceExisting || (reviewStage === 'voice' && voiceRecast)}
+                    disabled={triggeringStage !== null || (reviewStage === 'voice' && voiceRecast)}
+                    onChange={(event) => setReplaceExisting(event.target.checked)} />
+                  {' '}Replace existing {reviewStage === 'assembly' ? 'video' : 'assets'}
+                </label>
+                {reviewStage === 'voice' && voiceRecast && <p>Recasting requires regenerating the voice track.</p>}
+                {jobError && <p role="alert">{jobError}</p>}
+                <div className="studio-section-heading">
+                  <button className="btn btn-outline btn-sm" disabled={triggeringStage !== null}
+                    onClick={() => setReviewStage(null)}>Cancel review</button>
+                  <button className="btn btn-primary btn-sm"
+                    disabled={triggeringStage !== null || (reviewStage === 'assembly' && !(assemblyVoice && assemblyImages))}
+                    onClick={() => handleRunStage(reviewStage)}>{triggeringStage ? 'Queueing…' : 'Queue job'}</button>
+                </div>
+              </section>
+            )}
 
             {/* Google Drive Upload Status Alert */}
             {driveUploadStatus && (
@@ -1824,7 +1876,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
                         type="button"
                         className="btn btn-sm btn-primary"
                         disabled={triggeringStage !== null || generatingScript}
-                        onClick={() => handleRunStage('voice')}
+                        onClick={() => reviewRun('voice')}
                         title="generate or redo voice using the selected provider and model"
                       >
                         <Mic size={13} />
@@ -2359,7 +2411,6 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </dialog>
   )
 }

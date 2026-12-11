@@ -147,6 +147,8 @@ def _parse_character_line(line: str) -> Dict[str, str]:
             v_val = v.strip()
             if "hair" in k_low:
                 res["hair"] = v_val
+            elif "skin" in k_low or "complexion" in k_low:
+                res["skin"] = v_val
             elif "attire" in k_low or "clothes" in k_low or "outfit" in k_low:
                 res["attire"] = v_val
             elif "shoe" in k_low or "footwear" in k_low:
@@ -183,19 +185,27 @@ def extract_character_anchors_from_output(raw_text: str) -> Tuple[str, Dict[str,
 
         if p1_info:
             anchors["char1_identity"] = p1_info.get("identity", "19-year-old young man")
+            anchors["char1_skin"] = p1_info.get("skin", "")
             anchors["char1_hair"] = p1_info.get("hair", "short textured dark hair")
             anchors["char1_attire"] = p1_info.get("attire", "a casual overshirt over a tee")
             anchors["char1_shoes"] = p1_info.get("shoes", "")
-            c1_desc = f"{anchors['char1_identity']} with {anchors['char1_hair']} wearing {anchors['char1_attire']}"
+            if anchors["char1_skin"]:
+                c1_desc = f"{anchors['char1_identity']} with {anchors['char1_skin']} and {anchors['char1_hair']} wearing {anchors['char1_attire']}"
+            else:
+                c1_desc = f"{anchors['char1_identity']} with {anchors['char1_hair']} wearing {anchors['char1_attire']}"
             if anchors["char1_shoes"]:
                 c1_desc += f" and {anchors['char1_shoes']}"
             anchors["char1_desc"] = c1_desc
         if p2_info:
             anchors["char2_identity"] = p2_info.get("identity", "19-year-old young woman")
+            anchors["char2_skin"] = p2_info.get("skin", "")
             anchors["char2_hair"] = p2_info.get("hair", "sleek dark bob")
             anchors["char2_attire"] = p2_info.get("attire", "a corduroy jacket")
             anchors["char2_shoes"] = p2_info.get("shoes", "")
-            c2_desc = f"{anchors['char2_identity']} with {anchors['char2_hair']} wearing {anchors['char2_attire']}"
+            if anchors["char2_skin"]:
+                c2_desc = f"{anchors['char2_identity']} with {anchors['char2_skin']} and {anchors['char2_hair']} wearing {anchors['char2_attire']}"
+            else:
+                c2_desc = f"{anchors['char2_identity']} with {anchors['char2_hair']} wearing {anchors['char2_attire']}"
             if anchors["char2_shoes"]:
                 c2_desc += f" and {anchors['char2_shoes']}"
             anchors["char2_desc"] = c2_desc
@@ -589,22 +599,22 @@ def audit_general_prompt(
     if has_two_characters:
         part_a_template = (
             "[CHARACTER_ANCHORS]\n"
-            f"CHAR_1: {c1_label} | hair: <explicit hair color and {_hair_guidance(c1_gender)}> | attire: <explicit layered upper garment AND explicit lower garment (trousers, chinos, or skirt) matching environment>\n"
-            f"CHAR_2: {c2_label} | hair: <explicit hair color and {_hair_guidance(c2_gender)}> | attire: <explicit layered upper garment AND explicit lower garment (trousers, chinos, or skirt) matching environment>\n"
+            f"CHAR_1: {c1_label} | skin: <explicit skin tone/complexion, e.g. fair peach skin, warm olive skin, warm tan skin, golden-brown skin, rich deep brown skin> | hair: <explicit hair color and {_hair_guidance(c1_gender)}> | attire: <explicit layered upper garment AND explicit lower garment (trousers, chinos, or skirt) matching environment>\n"
+            f"CHAR_2: {c2_label} | skin: <explicit skin tone/complexion, e.g. fair peach skin, warm olive skin, warm tan skin, golden-brown skin, rich deep brown skin> | hair: <explicit hair color and {_hair_guidance(c2_gender)}> | attire: <explicit layered upper garment AND explicit lower garment (trousers, chinos, or skirt) matching environment>\n"
             "[/CHARACTER_ANCHORS]"
         )
         char_mandate = (
-            f"3. CHARACTER 1 (Subject on the LEFT): Start with 'On the LEFT,' followed by a full inline prose description of the {c1_label} incorporating their {_hair_guidance(c1_gender)} and complete layered culturally authentic venue wardrobe (BOTH layered top garment AND explicit lower garment such as trousers, chinos, or skirt matching this city and setting — omit shoes/footwear so cropped scenes stay framed waist-up) (DO NOT write the literal placeholder 'CHAR_1' in Part B; write out their full visual description in prose).\n"
-            f"4. CHARACTER 2 (Counterpart on the RIGHT): Start with 'On the RIGHT,' followed by a full inline prose description of the {c2_label} incorporating their {_hair_guidance(c2_gender)} and complete layered culturally authentic venue wardrobe (BOTH layered top garment AND explicit lower garment such as trousers, chinos, or skirt matching this city and setting — omit shoes/footwear so cropped scenes stay framed waist-up) (DO NOT write the literal placeholder 'CHAR_2' in Part B; write out their full visual description in prose).\n"
+            f"3. CHARACTER 1 (Subject on the LEFT): Start with 'On the LEFT,' followed by a full inline prose description of the {c1_label} explicitly stating their exact skin tone/complexion (e.g. 'warm olive skin' or 'rich deep brown skin'), {_hair_guidance(c1_gender)}, and complete layered culturally authentic venue wardrobe (BOTH layered top garment AND explicit lower garment such as trousers, chinos, or skirt matching this city and setting — omit shoes/footwear so cropped scenes stay framed waist-up) (DO NOT write the literal placeholder 'CHAR_1' in Part B; write out their full visual description in prose).\n"
+            f"4. CHARACTER 2 (Counterpart on the RIGHT): Start with 'On the RIGHT,' followed by a full inline prose description of the {c2_label} explicitly stating their exact skin tone/complexion (e.g. 'fair peach skin' or 'golden-brown skin'), {_hair_guidance(c2_gender)}, and complete layered culturally authentic venue wardrobe (BOTH layered top garment AND explicit lower garment such as trousers, chinos, or skirt matching this city and setting — omit shoes/footwear so cropped scenes stay framed waist-up) (DO NOT write the literal placeholder 'CHAR_2' in Part B; write out their full visual description in prose).\n"
         )
     else:
         part_a_template = (
             "[CHARACTER_ANCHORS]\n"
-            f"CHAR_1: {c1_label} | hair: <explicit hair color and {_hair_guidance(c1_gender)}> | attire: <explicit layered upper garment AND explicit lower garment (trousers, chinos, or skirt) matching environment>\n"
+            f"CHAR_1: {c1_label} | skin: <explicit skin tone/complexion, e.g. fair peach skin, warm olive skin, warm tan skin, golden-brown skin, rich deep brown skin> | hair: <explicit hair color and {_hair_guidance(c1_gender)}> | attire: <explicit layered upper garment AND explicit lower garment (trousers, chinos, or skirt) matching environment>\n"
             "[/CHARACTER_ANCHORS]"
         )
         char_mandate = (
-            f"3. PROTAGONIST: Full inline prose description of the solo {c1_label} incorporating their {_hair_guidance(c1_gender)} and complete layered culturally authentic venue wardrobe (BOTH layered top garment AND explicit lower garment such as trousers, chinos, or skirt matching this city and setting — omit shoes/footwear so cropped scenes stay framed waist-up) (DO NOT write the literal placeholder 'CHAR_1' in Part B; write out their full visual description in prose). SOLO PROTAGONIST MANDATE: DO NOT include a second character or companion in this solo scene.\n"
+            f"3. PROTAGONIST: Full inline prose description of the solo {c1_label} explicitly stating their exact skin tone/complexion (e.g. 'warm olive skin' or 'rich deep brown skin'), {_hair_guidance(c1_gender)}, and complete layered culturally authentic venue wardrobe (BOTH layered top garment AND explicit lower garment such as trousers, chinos, or skirt matching this city and setting — omit shoes/footwear so cropped scenes stay framed waist-up) (DO NOT write the literal placeholder 'CHAR_1' in Part B; write out their full visual description in prose). SOLO PROTAGONIST MANDATE: DO NOT include a second character or companion in this solo scene.\n"
         )
 
     previous_contrast = ""

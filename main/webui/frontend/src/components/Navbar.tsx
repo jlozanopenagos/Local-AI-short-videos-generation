@@ -75,7 +75,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           title="visual asset pipeline tracker across all IDs"
         >
           <LayoutGrid size={15} />
-          <span>bingo matrix</span>
+          <span>asset readiness</span>
         </button>
       </nav>
 

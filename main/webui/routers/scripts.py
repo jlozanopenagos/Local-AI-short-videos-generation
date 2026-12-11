@@ -548,6 +548,13 @@ def get_script(script_id: str) -> Dict[str, Any]:
     state_data = sm.get_script_state(canonical_id)
     summary = _build_script_summary(state_data, force_disk_images=True) or {}
 
+    from video_creation._G_video_assembly.service import resolve_assembly_prerequisites
+
+    voice_ready, images_ready, _, _ = resolve_assembly_prerequisites(
+        state_data, base_dir=_catalog.get().base_dir
+    )
+    summary["assembly_prerequisites"] = {"voice": voice_ready, "images": images_ready}
+
     meta = state_data.get("content_metadata") or {}
     p_params = state_data.get("prompt_params") or {}
     raw_meta = state_data.get("metadata") or {}
@@ -940,9 +947,6 @@ def render_chalkboard_endpoint(script_id: str, payload: Optional[RenderChalkboar
     content_meta = state_data.setdefault("content_metadata", {})
     if payload and payload.chalkboard_exercise is not None:
         content_meta["chalkboard_exercise"] = payload.chalkboard_exercise
-        script_dict = content_meta.get("script")
-        if isinstance(script_dict, dict) and "challenge" in script_dict:
-            script_dict["challenge"] = payload.chalkboard_exercise
 
     exercise_text = (
         content_meta.get("chalkboard_exercise")
@@ -1098,6 +1102,11 @@ def validate_script_ids(payload: ValidateIdsRequest) -> Dict[str, Any]:
             has_thumb = bool(thumb_path and thumb_path.exists())
             can_upload = has_vid and has_thumb
 
+            from video_creation._G_video_assembly.service import resolve_assembly_prerequisites
+            voice_ready, images_ready, _, _ = resolve_assembly_prerequisites(
+                state, base_dir=_catalog.get().base_dir
+            )
+
             results.append({
                 "id": sid,
                 "exists": True,
@@ -1114,6 +1123,7 @@ def validate_script_ids(payload: ValidateIdsRequest) -> Dict[str, Any]:
                 "has_video": has_vid,
                 "has_thumbnail": has_thumb,
                 "can_upload_drive": can_upload,
+                "assembly_prerequisites": {"voice": voice_ready, "images": images_ready},
                 "drive_uploaded": status.get("drive_upload") == "done",
             })
             valid_count += 1

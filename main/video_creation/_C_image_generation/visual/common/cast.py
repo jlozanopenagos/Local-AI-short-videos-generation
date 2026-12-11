@@ -20,6 +20,153 @@ MALE_HAIRSTYLE_TERMS = [
     "sideburns", "flat-top", "undercut"
 ]
 
+_SKIN_TONE_WORD = (
+    r"(?:fair|peach|warm|cool|olive|tan|tanned|sun-kissed|sunkissed|golden|light|medium|"
+    r"deep|rich|dark|pale|ivory|porcelain|rosy|freckled|caramel|honey|bronze|espresso|"
+    r"ebony|mahogany|cocoa|almond|sienna|amber|chestnut|copper|sand|beige|brown|natural|"
+    r"white|black)"
+)
+_SKIN_TONE_RE = re.compile(
+    rf"\b({_SKIN_TONE_WORD}(?:[-\s]+{_SKIN_TONE_WORD}){{0,3}}[-\s]+(?:skin\s+tone|skin|complexion))\b",
+    re.IGNORECASE,
+)
+_SKINNED_RE = re.compile(
+    rf"\b({_SKIN_TONE_WORD}(?:[-\s]+{_SKIN_TONE_WORD})?)-skinned\b",
+    re.IGNORECASE,
+)
+_CHAR_PHRASE_RE = re.compile(
+    r"\b(?:(?:1[4-9]-year-old|1[4-9](?:-1[6-9])?-year-old|1[4-9]yo)\s+)?"
+    r"(?:high-school\s+senior\s+|high-school\s+student\s+|high-school\s+|young\s+|teenage\s+|senior\s+)?"
+    r"(?:young\s+woman|young\s+man|woman|man|girl|boy)\b",
+    re.IGNORECASE,
+)
+_C2_SEGMENT_SPLIT_RE = re.compile(
+    r"\b(?:on the right|to (?:his|her) right|beside (?:him|her)|next to (?:him|her))\b",
+    re.IGNORECASE,
+)
+
+
+def extract_skin_tone(text: str) -> str:
+    """Extracts an explicit skin tone / complexion phrase from a character description."""
+    if not text:
+        return ""
+    m = _SKIN_TONE_RE.search(text)
+    if m:
+        return re.sub(r"\s+", " ", m.group(1)).strip()
+    m_skinned = _SKINNED_RE.search(text)
+    if m_skinned:
+        adj = re.sub(r"\s+", " ", m_skinned.group(1)).strip()
+        return f"{adj} skin"
+    return ""
+
+
+def has_explicit_skin_tone(text: str) -> bool:
+    """Returns True when text explicitly specifies a skin tone or complexion."""
+    return bool(extract_skin_tone(text))
+
+
+def _insert_skin_after_match(text: str, match: re.Match, skin: str) -> str:
+    """Inserts `with {skin}` cleanly after a matched character demographic phrase."""
+    end = match.end()
+    after = text[end:]
+    paren = re.match(
+        r"\s*\((?:realistic|tall\s+mature|late-teen|young-adult|expressive)[^)]*\)",
+        after,
+        re.IGNORECASE,
+    )
+    if paren:
+        end += paren.end()
+        after = text[end:]
+    if re.match(r"^\s+with\b", after, re.IGNORECASE):
+        rest = re.sub(r"^\s+with\b", "", after, count=1, flags=re.IGNORECASE)
+        return f"{text[:end]} with {skin} and{rest}"
+    return f"{text[:end]} with {skin}{after}"
+
+
+def _apply_skin_to_segment(seg: str, skin: str, allow_append: bool = True) -> str:
+    """Replaces any drifted skin tone or injects the locked skin tone into a character segment."""
+    if not skin or not seg:
+        return seg
+
+    skin_low = skin.lower()
+
+    def _replace_match(m: re.Match) -> str:
+        found = re.sub(r"\s+", " ", m.group(1)).strip()
+        return m.group(0) if found.lower() == skin_low else skin
+
+    updated = _SKIN_TONE_RE.sub(_replace_match, seg)
+    if skin_low not in updated.lower():
+        updated = _SKINNED_RE.sub("", updated)
+        updated = re.sub(r"\s{2,}", " ", updated).strip()
+
+    if skin_low in updated.lower():
+        return updated
+
+    m_char = _CHAR_PHRASE_RE.search(updated)
+    if m_char:
+        return _insert_skin_after_match(updated, m_char, skin)
+
+    if allow_append:
+        return f"{updated.rstrip('. ')}. The character has {skin}."
+    return updated
+
+
+def enforce_skin_tone_continuity(prompt_str: str, anchors: Dict[str, Any], scene_key: str = "") -> str:
+    """
+    Deterministically enforces locked General Prompt skin tones on every scene prompt
+    so Z-Image-Turbo never drifts a character's skin tone across scenes.
+    """
+    if not prompt_str or not isinstance(anchors, dict):
+        return prompt_str
+
+    c1_skin = str(anchors.get("char1_skin") or "").strip()
+    c2_skin = str(anchors.get("char2_skin") or "").strip()
+    if not c1_skin and not c2_skin:
+        return prompt_str
+
+    has_two = anchors.get("has_two_characters") in (True, "True")
+    scene_low = (scene_key or "").strip().lower()
+
+    if not has_two or scene_low in ("dialogue_part_1", "dialogue_part_4"):
+        return _apply_skin_to_segment(prompt_str, c1_skin)
+
+    if scene_low == "dialogue_part_2":
+        if not c2_skin:
+            return prompt_str
+        return _apply_skin_to_segment(prompt_str, c2_skin)
+
+    # Duo / multi-character scenes (hook, dialogue_part_3, payoff, setup, etc.)
+    split_match = _C2_SEGMENT_SPLIT_RE.search(prompt_str)
+    if split_match:
+        split_idx = split_match.start()
+    else:
+        char_matches = list(_CHAR_PHRASE_RE.finditer(prompt_str))
+        split_idx = char_matches[1].start() if len(char_matches) >= 2 else -1
+
+    if split_idx > 0:
+        seg1 = prompt_str[:split_idx]
+        seg2 = prompt_str[split_idx:]
+
+        skin1, skin2 = c1_skin, c2_skin
+        g1 = str(anchors.get("gender_word1") or "").lower()
+        g2 = str(anchors.get("gender_word2") or "").lower()
+        if g1 and g2 and g1 != g2:
+            seg1_has_g1 = bool(re.search(rf"\b(?:{g1}|{'woman' if g1 == 'girl' else 'man'})\b", seg1, re.I))
+            seg1_has_g2 = bool(re.search(rf"\b(?:{g2}|{'woman' if g2 == 'girl' else 'man'})\b", seg1, re.I))
+            if seg1_has_g2 and not seg1_has_g1:
+                skin1, skin2 = c2_skin, c1_skin
+
+        # Apply C2 segment first, then C1 segment
+        seg2_fixed = _apply_skin_to_segment(seg2, skin2, allow_append=bool(skin2))
+        seg1_fixed = _apply_skin_to_segment(seg1, skin1, allow_append=bool(skin1))
+        return f"{seg1_fixed}{seg2_fixed}"
+
+    # Fallback when duo scene prompt mentions at most one character
+    res = _apply_skin_to_segment(prompt_str, c1_skin, allow_append=True)
+    if c2_skin and c2_skin.lower() not in res.lower():
+        res = f"{res.rstrip('. ')}. Companion character has {c2_skin}."
+    return res
+
 
 @dataclass
 class CharacterCast:
@@ -32,6 +179,8 @@ class CharacterCast:
     char2_desc: str
     char1_hair: str = ""
     char2_hair: str = ""
+    char1_skin: str = ""
+    char2_skin: str = ""
     char1_attire: str = ""
     char2_attire: str = ""
     gender_word1: str = "boy"
@@ -47,6 +196,8 @@ class CharacterCast:
             "char2_desc": self.char2_desc,
             "char1_hair": self.char1_hair,
             "char2_hair": self.char2_hair,
+            "char1_skin": self.char1_skin,
+            "char2_skin": self.char2_skin,
             "char1_attire": self.char1_attire,
             "char2_attire": self.char2_attire,
             "gender_word1": self.gender_word1,
@@ -333,6 +484,8 @@ def build_character_cast(
         anchor_is_female = bool(re.search(r'\b(girl|female|woman|chica|muchacha|mujer)\b', c1_desc_lower))
         if anchor_is_female == p1_is_female:
             c2_desc = character_anchors.get("char2_desc") or (c2_text if c2_text else f"17-year-old high-school senior {gender_word2} (realistic late-teen 1:7 head-to-body proportions, defined jawline, proportional shoulders, lean athletic teenage build)")
+            c1_skin = character_anchors.get("char1_skin") or extract_skin_tone(c1_desc)
+            c2_skin = character_anchors.get("char2_skin") or extract_skin_tone(c2_desc)
             cont_summary = character_anchors.get("continuity_summary") or (
                 f"Character appearance continuity: Character 1 is a {c1_desc}; Character 2 is a {c2_desc}."
                 if has_two_characters else f"Character appearance continuity: The protagonist is a {c1_desc}."
@@ -343,6 +496,8 @@ def build_character_cast(
                 char2_desc=c2_desc,
                 char1_hair=character_anchors.get("char1_hair", ""),
                 char2_hair=character_anchors.get("char2_hair", ""),
+                char1_skin=c1_skin,
+                char2_skin=c2_skin,
                 char1_attire=character_anchors.get("char1_attire", ""),
                 char2_attire=character_anchors.get("char2_attire", ""),
                 gender_word1=gender_word1,
@@ -365,6 +520,8 @@ def build_character_cast(
                 char2_desc=parsed.get("char2_desc", f"17-year-old high-school senior {gender_word2} (realistic late-teen 1:7 head-to-body proportions, defined jawline, proportional shoulders, lean athletic teenage build)"),
                 char1_hair=parsed.get("char1_hair", ""),
                 char2_hair=parsed.get("char2_hair", ""),
+                char1_skin=parsed.get("char1_skin") or extract_skin_tone(parsed.get("char1_desc", "")),
+                char2_skin=parsed.get("char2_skin") or extract_skin_tone(parsed.get("char2_desc", "")),
                 char1_attire=parsed.get("char1_attire", ""),
                 char2_attire=parsed.get("char2_attire", ""),
                 gender_word1=gender_word1,
@@ -399,6 +556,9 @@ def build_character_cast(
     else:
         char2_desc = f"17-year-old high-school senior {gender_word2} (realistic late-teen 1:7 head-to-body proportions, defined jawline, proportional shoulders, lean athletic teenage build)"
 
+    c1_skin = extract_skin_tone(c1_text)
+    c2_skin = extract_skin_tone(c2_text)
+
     if has_two_characters:
         continuity_summary = (
             f"Character appearance continuity: Character 1 is {char1_desc}; "
@@ -413,6 +573,8 @@ def build_character_cast(
         has_two_characters=has_two_characters,
         char1_desc=char1_desc,
         char2_desc=char2_desc,
+        char1_skin=c1_skin,
+        char2_skin=c2_skin,
         gender_word1=gender_word1,
         gender_word2=gender_word2,
         p1_is_female=p1_is_female,

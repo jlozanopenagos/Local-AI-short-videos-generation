@@ -562,6 +562,89 @@ class TestCulturalWorldAtlas(unittest.TestCase):
             rerolled = resolve_cultural_world("Grammar nuance lesson.", topic="Grammar check", lexical_field="Grammar", language=lang_name, video_type="EXPRESSION", script_id=f"{lang_char}E04", exclude_world_ids=[e_w.id])
             self.assertNotEqual(rerolled.id, e_w.id)
 
+    def test_roleplay_dialogue_part_3_uses_eye_level_conversational_framing_without_forced_props(self):
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.visual.types.roleplay.prompts import (
+            ROLEPLAY_SINGLE_SCENE_PROGRESSION,
+            ROLEPLAY_STORYBOARD_SYSTEM_GRAMMAR,
+            build_roleplay_single_scene_goal,
+            build_roleplay_storyboard_task,
+        )
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.visual.types.roleplay.rules import ROLEPLAY_SCENES
+
+        dp3_rule = next(s for s in ROLEPLAY_SCENES if s.name == "dialogue_part_3")
+        samples = [
+            ROLEPLAY_STORYBOARD_SYSTEM_GRAMMAR,
+            ROLEPLAY_SINGLE_SCENE_PROGRESSION,
+            build_roleplay_single_scene_goal("dialogue_part_3", "boy", "girl"),
+            build_roleplay_storyboard_task("boy", "girl"),
+            f"{dp3_rule.lens_and_angle} | {dp3_rule.emotion_arc} | {dp3_rule.prop_rule}",
+        ]
+        for text in samples:
+            low = text.lower()
+            self.assertNotIn("top-down", low)
+            self.assertNotIn("high-angle table overview", low)
+            self.assertNotIn("(menu, map, book", low)
+            self.assertIn("side-profile", low)
+
+    def test_skin_tone_extraction_and_continuity_enforcement(self):
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.visual.common import (
+            build_character_cast,
+            enforce_skin_tone_continuity,
+            extract_skin_tone,
+        )
+
+        self.assertEqual(extract_skin_tone("A 19-year-old young woman with rich deep brown skin smiles."), "rich deep brown skin")
+        self.assertEqual(extract_skin_tone("A 19-year-old young man with fair peach skin listens."), "fair peach skin")
+
+        gp = (
+            "Medium-wide establishing shot in a sunny bookstall. "
+            "On the LEFT, a 19-year-old young woman with fair peach skin and dark wavy ponytail wears a cream shirt and navy trousers. "
+            "On the RIGHT, a 19-year-old young man with rich deep brown skin and short textured curls wears an olive jacket and chinos."
+        )
+        cast = build_character_cast(
+            gp,
+            speakers_gender={"PERSON_ONE": "female", "PERSON_TWO": "male"},
+            video_type="ROLEPLAY",
+        )
+        self.assertEqual(cast.char1_skin, "fair peach skin")
+        self.assertEqual(cast.char2_skin, "rich deep brown skin")
+
+        anchors = cast.to_dict()
+
+        # Solo C1 scene missing skin tone -> injects locked skin tone
+        dp1_missing = "Single character 3/4 angled waist-up shot. A 19-year-old young woman with dark wavy ponytail gestures."
+        dp1_fixed = enforce_skin_tone_continuity(dp1_missing, anchors, scene_key="dialogue_part_1")
+        self.assertIn("fair peach skin", dp1_fixed)
+        self.assertNotIn("rich deep brown skin", dp1_fixed)
+
+        # Solo C1 scene drifted skin tone (white -> black) -> resets to locked General Prompt skin tone
+        dp4_drifted = "Medium-wide 3/4 motion shot. A 19-year-old young woman with black skin steps forward confidently."
+        dp4_reset = enforce_skin_tone_continuity(dp4_drifted, anchors, scene_key="dialogue_part_4")
+        self.assertIn("fair peach skin", dp4_reset)
+        self.assertNotIn("black skin", dp4_reset.lower())
+
+        # Solo C2 scene -> enforces C2's locked skin tone
+        dp2_drifted = "Reverse 3/4 waist-up shot. A 19-year-old young man with pale ivory skin leans calmly."
+        dp2_reset = enforce_skin_tone_continuity(dp2_drifted, anchors, scene_key="dialogue_part_2")
+        self.assertIn("rich deep brown skin", dp2_reset)
+        self.assertNotIn("pale ivory skin", dp2_reset.lower())
+
+        # Duo scene missing both skin tones -> injects each onto matching character segment
+        dp3_duo = (
+            "90-degree eye-level side-profile two-shot. "
+            "On the LEFT, a 19-year-old young woman with dark wavy ponytail reacts in surprise. "
+            "On the RIGHT, a 19-year-old young man with short textured curls explains calmly."
+        )
+        dp3_fixed = enforce_skin_tone_continuity(dp3_duo, anchors, scene_key="dialogue_part_3")
+        left_part, right_part = dp3_fixed.split("On the RIGHT")
+        self.assertIn("fair peach skin", left_part)
+        self.assertNotIn("rich deep brown skin", left_part)
+        self.assertIn("rich deep brown skin", right_part)
+        self.assertNotIn("fair peach skin", right_part)
+
 
 class TestScriptVisualContracts(unittest.TestCase):
     REFERENCE_IDS = {"EE01", "FG01", "IR01", "SF01"}

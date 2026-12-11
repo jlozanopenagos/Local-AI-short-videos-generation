@@ -401,3 +401,78 @@ def normalize_multiple_choice_options_for_tts(text: str, language: str = "englis
 
     return text
 
+
+# Canonical TTS respelling groups for English homophones whose orthographic spelling triggers
+# false vowel contrasts when cited side-by-side (e.g. '"Pair" and "pear" are homophones').
+# First element in each tuple is the unambiguous TTS spelling; written/subtitle text stays unchanged.
+ENGLISH_HOMOPHONE_TTS_GROUPS: Tuple[Tuple[str, ...], ...] = (
+    ("pair", "pear", "pare"),
+    ("bare", "bear"),
+    ("stake", "steak"),
+    ("brake", "break"),
+    ("grate", "great"),
+    ("sweet", "suite"),
+    ("so", "sew", "sow"),
+    ("night", "knight"),
+    ("not", "knot"),
+    ("no", "know"),
+    ("right", "write", "rite"),
+    ("hole", "whole"),
+    ("our", "hour"),
+    ("kernel", "colonel"),
+    ("isle", "aisle"),
+    ("cue", "queue"),
+    ("key", "quay"),
+    ("led", "lead"),
+    ("red", "read"),
+    ("flower", "flour"),
+    ("peace", "piece"),
+    ("way", "weigh"),
+    ("wait", "weight"),
+    ("rain", "reign", "rein"),
+    ("threw", "through"),
+)
+
+_HOMOPHONE_LESSON_RE = re.compile(
+    r"\bhomophones?\b|\bexact\s+same\b[^.!?\n]{0,40}\bsound\b|"
+    r"\bsounds?\s+(?:the\s+)?same\b|\bpronounced\s+(?:the\s+)?same\b|\bsounds?\s+identical\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_homophones_for_tts(text: str, language: str = "english", context_text: str = "") -> str:
+    """Normalizes homophone pairs to a single unambiguous spelling for TTS synthesis when
+    the surrounding lesson explicitly states the words share identical pronunciation.
+    """
+    if not text or (language or "english").strip().lower() != "english":
+        return text
+
+    combined = f"{text} {context_text}" if context_text else text
+    if not _HOMOPHONE_LESSON_RE.search(combined):
+        return text
+
+    out = text
+    for group in ENGLISH_HOMOPHONE_TTS_GROUPS:
+        canon = group[0]
+        present_members = 0
+        for member in group:
+            if re.search(rf"(?<![A-Za-z-]){re.escape(member)}(?![A-Za-z-])", combined, re.IGNORECASE):
+                present_members += 1
+        if present_members < 2:
+            continue
+
+        alt_pattern = "|".join(re.escape(m) for m in group[1:])
+        token_re = re.compile(rf"(?<![A-Za-z-])({alt_pattern})(?![A-Za-z-])", re.IGNORECASE)
+
+        def _repl_homophone(m: re.Match, target: str = canon) -> str:
+            tok = m.group(1)
+            if tok.isupper():
+                return target.upper()
+            if tok[0].isupper():
+                return target.capitalize()
+            return target
+
+        out = token_re.sub(_repl_homophone, out)
+
+    return out
+

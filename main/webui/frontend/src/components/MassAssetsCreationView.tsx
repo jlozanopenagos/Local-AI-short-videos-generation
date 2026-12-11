@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Layers,
   Mic,
@@ -15,7 +15,8 @@ import {
   ExternalLink,
   FileText,
   Video,
-  CloudUpload
+  CloudUpload,
+  FileJson
 } from 'lucide-react'
 import type {
   JobStage,
@@ -63,7 +64,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
   const [isValidating, setIsValidating] = useState<boolean>(false)
 
   // Options
-  const [forceRegenerate, setForceRegenerate] = useState<boolean>(true)
+  const [forceRegenerate, setForceRegenerate] = useState<boolean>(false)
   const [seed, setSeed] = useState('')
   const [accent, setAccent] = useState('')
   const [voiceEngine, setVoiceEngine] = useState('')
@@ -77,6 +78,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
   const [recast, setRecast] = useState(false)
   const [keepSubtitles, setKeepSubtitles] = useState(false)
   const [driveScope, setDriveScope] = useState<'all' | 'video' | 'thumbnail'>('all')
+  const [combineBatchJson, setCombineBatchJson] = useState<boolean>(true)
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
@@ -99,9 +101,13 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
     return ids
   }, [rawIdInput])
 
+  const validationSequence = useRef(0)
+
   // Trigger ID validation against backend
   const handleValidate = useCallback(async (idsToValidate: string[]) => {
+    const request = ++validationSequence.current
     if (!idsToValidate.length) {
+      setIsValidating(false)
       setValidatedItems([])
       return
     }
@@ -109,18 +115,21 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
     setErrorMessage(null)
     try {
       const res = await validateScriptIds(idsToValidate)
-      setValidatedItems(res.items)
+      if (request === validationSequence.current) setValidatedItems(res.items)
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err))
+      if (request === validationSequence.current) {
+        setValidatedItems([])
+        setErrorMessage(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setIsValidating(false)
+      if (request === validationSequence.current) setIsValidating(false)
     }
   }, [])
 
   // Debounced auto-validate when typing/pasting
   useEffect(() => {
     if (!parsedRawIds.length) {
-      setValidatedItems([])
+      void handleValidate([])
       return
     }
     const timer = setTimeout(() => {
@@ -332,14 +341,22 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
     reader.readAsText(file)
   }
 
+  const replaceExisting = forceRegenerate || (targetStage === 'voice' && recast)
+  const validationCurrent = !isValidating && parsedRawIds.length === validatedItems.length
+    && parsedRawIds.every((id, index) => validatedItems[index]?.id === id)
+  const assemblyBlocked = targetStage === 'assembly'
+    ? validatedItems.filter(({ exists, stages, assembly_prerequisites: prerequisites }) =>
+      exists && (replaceExisting || stages?.assembly !== 'done')
+      && prerequisites && (!prerequisites.voice || !prerequisites.images))
+    : []
+  const assemblyBlockedIds = new Set(assemblyBlocked.map(({ id }) => id))
+  const targetIds = targetStage === 'chalkboard' ? gameIds
+    : targetStage === 'drive_upload' ? driveReadyIds
+    : validIds.filter((id) => !assemblyBlockedIds.has(id))
+
   // Launch Mass Asset Job
   const handleLaunch = async () => {
-    const targetIds =
-      targetStage === 'chalkboard'
-        ? gameIds
-        : targetStage === 'drive_upload'
-        ? driveReadyIds
-        : validIds
+    if (!validationCurrent || isSubmitting) return
 
     if (!targetIds.length) {
       setErrorMessage(
@@ -360,7 +377,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
     setErrorMessage(null)
 
     try {
-      const options: Record<string, unknown> = { force: targetStage === 'assembly' || forceRegenerate }
+      const options: Record<string, unknown> = { force: replaceExisting }
       if (targetStage === 'images' && seed) {
         const seedValue = Number(seed)
         if (!Number.isSafeInteger(seedValue) || seedValue < 1) {
@@ -377,11 +394,13 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
         if (recast) options.force = true
       }
       if (targetStage === 'assembly') {
+        options.skip_existing = !replaceExisting
         options.keep_subtitles = keepSubtitles
         options.force_subtitles = !keepSubtitles
         options.auto_keep_subtitles = keepSubtitles
       }
       if (targetStage === 'drive_upload') options.drive_scope = driveScope
+      if (targetStage === 'exercise_json') options.combine_batch = combineBatchJson
       const job = await createJob(targetStage, targetIds, options)
       onJobStarted(job.job_id)
     } catch (err) {
@@ -391,6 +410,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
   }
 
   const comfyOnline = system?.comfyui?.status === 'online' || (system as any)?.comfy?.status === 'online'
+  const llmOnline = system?.llm?.status === 'online'
   const voiceUsesLocal =
     targetStage === 'voice' &&
     (voiceProvider === 'local' || (voiceProvider === 'auto' && (creditEstimate ? creditEstimate.local_count > 0 : true)))
@@ -411,7 +431,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
             <h1 className="header-title">Mass asset creation</h1>
             <p className="header-subtitle">
               Batch create voice tracks, scene illustrations, or chalkboard images for arbitrary IDs across any
-              language or video format with enforced regeneration.
+              language or video format.
             </p>
           </div>
         </div>
@@ -549,6 +569,23 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
               </div>
             </div>
             <div className="option-stage-pill" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)' }}>cloud export</div>
+          </div>
+
+          {/* Option H: Exercise JSON Export */}
+          <div
+            className={`asset-option-card ${targetStage === 'exercise_json' ? 'selected' : ''}`}
+            onClick={() => setTargetStage('exercise_json')}
+          >
+            <div className="option-icon-box" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7', border: '1px solid rgba(168, 85, 247, 0.3)' }}>
+              <FileJson size={24} />
+            </div>
+            <div className="option-content">
+              <div className="option-title">exercise json</div>
+              <div className="option-desc">
+                Structured pedagogy &amp; script JSON enriched by local AI for external learning exercises. Automatically starts Gemma and stops it when done.
+              </div>
+            </div>
+            <div className="option-stage-pill" style={{ background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7', border: '1px solid rgba(168, 85, 247, 0.3)' }}>app export</div>
           </div>
         </div>
       </div>
@@ -910,30 +947,34 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
       <div className="mass-step-card">
         <div className="step-badge-row">
           <span className="step-number">step 3</span>
-          <span className="step-heading">execution & force overwrite</span>
+          <span className="step-heading">Review and queue</span>
         </div>
 
         <div className="settings-content">
-          <label className="checkbox-label highlight">
-            <input
-              type="checkbox"
-              checked={targetStage === 'assembly' ? true : forceRegenerate}
-              disabled={targetStage === 'assembly'}
-              onChange={(e) => setForceRegenerate(e.target.checked)}
-            />
-            <span className="checkbox-text">
-              <strong>
-                {targetStage === 'assembly'
-                  ? 'always force video assembly for targeted IDs'
-                  : 'force regeneration even if marked as "done" in state JSON'}
-              </strong>
-              <span className="checkbox-hint">
-                {targetStage === 'assembly'
-                  ? 'renders a replacement for every selected script and publishes it after the render succeeds.'
-                  : 're-creates and overwrites existing asset files for all targeted IDs, resetting downstream status.'}
+          {targetStage !== 'drive_upload' && (
+            <label className="checkbox-label highlight">
+              <input type="checkbox" checked={replaceExisting}
+                disabled={targetStage === 'voice' && recast}
+                onChange={(event) => setForceRegenerate(event.target.checked)} />
+              <span className="checkbox-text">
+                <strong>
+                  Replace existing{' '}
+                  {targetStage === 'assembly'
+                    ? 'videos'
+                    : targetStage === 'exercise_json'
+                      ? 'exercise JSONs'
+                      : 'assets'}
+                </strong>
+                <span className="checkbox-hint">
+                  {targetStage === 'assembly'
+                    ? 'Render a replacement for each eligible script and publish it after a successful render.'
+                    : targetStage === 'exercise_json'
+                      ? 'Overwrite previously exported exercise JSON files without affecting video, voice, or image stages.'
+                      : 'Regeneration can overwrite existing files and reset downstream status.'}
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
 
           {targetStage === 'images' && (
             <label>
@@ -1066,6 +1107,52 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
               </select>
             </label>
           )}
+          {targetStage === 'exercise_json' && (
+            <>
+              <div
+                style={{
+                  background: 'var(--bg-main)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '8px',
+                  padding: '10px 12px',
+                  fontSize: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                }}
+              >
+                <div>
+                  <strong>Local AI (Gemma):</strong>{' '}
+                  {llmOnline ? (
+                    <span style={{ color: '#10b981' }}>
+                      Online — ready to enrich exercise JSONs, then stops automatically when done
+                    </span>
+                  ) : (
+                    <span style={{ color: '#f59e0b' }}>
+                      On-demand — starts automatically on launch, generates JSONs, and stops when finished to free VRAM
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={combineBatchJson}
+                  onChange={(e) => setCombineBatchJson(e.target.checked)}
+                />
+                <span className="checkbox-text">
+                  <strong>Also export combined batch JSON file</strong>
+                  <span className="checkbox-hint">
+                    Writes individual <code>&lt;ID&gt;_exercise.json</code> files plus one combined array in{' '}
+                    <code>exercise_exports/batches/</code>.
+                  </span>
+                </span>
+              </label>
+            </>
+          )}
 
           {/* ComfyUI Service Warning */}
           {isComfyRequired && !comfyOnline && (
@@ -1078,54 +1165,32 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
             </div>
           )}
 
-          <div className="launch-action-row">
-            <button
-              className={`btn btn-lg ${targetStage === 'drive_upload' ? '' : 'btn-primary'}`}
-              style={
-                targetStage === 'drive_upload'
-                  ? {
-                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                      color: '#ffffff',
-                      border: 'none',
-                      fontWeight: 600,
-                      boxShadow: '0 2px 6px rgba(16, 185, 129, 0.35)',
-                    }
-                  : undefined
-              }
-              disabled={
-                (targetStage === 'chalkboard'
-                  ? gameIds.length === 0
-                  : targetStage === 'drive_upload'
-                  ? driveReadyIds.length === 0
-                  : validIds.length === 0) || isSubmitting
-              }
-              onClick={handleLaunch}
-            >
-              {targetStage === 'drive_upload' ? (
-                <CloudUpload size={18} />
-              ) : (
-                <Play size={18} />
-              )}
-              <span>
-                {isSubmitting
-                  ? 'dispatching job...'
-                  : targetStage === 'chalkboard'
-                    ? `launch chalkboard creation (${gameIds.length} Game scripts)`
-                    : targetStage === 'drive_upload'
-                    ? `launch mass drive upload — ${driveScope === 'video' ? 'video only' : driveScope === 'thumbnail' ? 'thumbnail only' : 'video + thumb'} (${driveReadyIds.length} scripts)`
-                    : `launch mass generation (${validIds.length} scripts)`}
-              </span>
-            </button>
-            <span className="launch-hint">
-              target: <strong>{targetStage}</strong> •{' '}
-              {targetStage === 'chalkboard'
-                ? gameIds.length
-                : targetStage === 'drive_upload'
-                ? driveReadyIds.length
-                : validIds.length}{' '}
-              script(s) queued
-            </span>
-          </div>
+          <section className="job-review" aria-label="Review job">
+            <strong>{targetStage.replace(/_/g, ' ')} for {validationCurrent ? targetIds.length : 0} scripts</strong>
+            {targetStage !== 'drive_upload' && (
+              <span>{replaceExisting ? 'Replace existing assets' : 'Skip completed assets'}</span>
+            )}
+            {assemblyBlocked.length > 0 && (
+              <details>
+                <summary>{assemblyBlocked.length} excluded because assembly assets are missing</summary>
+                <ul>{assemblyBlocked.map(({ id, assembly_prerequisites: prerequisites }) => (
+                  <li key={id}>{id}: {[!prerequisites?.voice && 'voice audio', !prerequisites?.images && 'scene images'].filter(Boolean).join(' and ')}</li>
+                ))}</ul>
+              </details>
+            )}
+            {targetStage === 'drive_upload' && driveNotReadyItems.length > 0 &&
+              <span>{driveNotReadyItems.length} excluded because upload assets are missing</span>}
+            {targetStage === 'voice' && creditEstimate &&
+              <span>Estimated credit cost for all targeted scripts: up to {creditEstimate.total_estimated_credits.toLocaleString()} credits.</span>}
+            {errorMessage && <p role="alert">{errorMessage}</p>}
+            <div>
+              <button className="btn btn-primary" disabled={!validationCurrent || !targetIds.length || isSubmitting}
+                onClick={handleLaunch}>
+                {targetStage === 'drive_upload' ? <CloudUpload size={16} /> : targetStage === 'exercise_json' ? <FileJson size={16} /> : <Play size={16} />}
+                {isSubmitting ? 'Queueing job...' : 'Queue job'}
+              </button>
+            </div>
+          </section>
         </div>
       </div>
 

@@ -321,6 +321,63 @@ class TestElevenLabsVoicePackage(unittest.TestCase):
             )
             self.assertEqual(assigned_13["Narrator"].voice_id, picked[0])
 
+    def test_orchestrator_applies_intentional_heteronym_mispronunciation_and_homophone_safeguard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            mock_sm = MagicMock()
+            mock_client = MagicMock()
+            wav_bytes = _make_wav_bytes()
+
+            def _fake_synth(**kwargs):
+                p = Path(kwargs["dest_path"])
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(wav_bytes)
+                return p, 50
+
+            mock_client.synthesize_segment.side_effect = _fake_synth
+
+            original_script = (
+                '{"hook": "Watch closely.", '
+                '"dialogue_part_1": "PERSON_ONE (Nervous): I am ready to PREsent the sales report to the team.", '
+                '"explanation": "\\"Pair\\" and \\"pear\\" are homophones!"}'
+            )
+            script_data = {
+                "id": "ER04",
+                "metadata": {"LABEL": "English | Roleplay"},
+                "script_text": original_script,
+                "content_metadata": {
+                    "language": "english",
+                    "video_type": "roleplay",
+                },
+                "status": {},
+                "assets": {},
+            }
+
+            cat = ElevenLabsVoiceCatalog(history_path=tmp_root / "el_hist.json")
+            ok = synthesize_script_voice_elevenlabs(
+                script_data=script_data,
+                state_manager=mock_sm,
+                elevenlabs_client=mock_client,
+                catalog=cat,
+                model_id="eleven_v3",
+                base_dir=tmp_root,
+            )
+            self.assertTrue(ok)
+            calls = mock_client.synthesize_segment.call_args_list
+            self.assertEqual(len(calls), 3)
+
+            seg_p1_text = calls[1].kwargs["text"]
+            self.assertIn("[nervous]", seg_p1_text)
+            self.assertIn("to PREZ-ent", seg_p1_text)
+            self.assertNotIn("PREsent", seg_p1_text)
+
+            seg_expl_text = calls[2].kwargs["text"]
+            self.assertIn('"Pair" and "pair" are homophones!', seg_expl_text)
+
+            # Original script JSON stays intact for subtitle generation
+            self.assertIn("PREsent", script_data["script_text"])
+            self.assertIn("pear", script_data["script_text"])
+
 
 if __name__ == "__main__":
     unittest.main()

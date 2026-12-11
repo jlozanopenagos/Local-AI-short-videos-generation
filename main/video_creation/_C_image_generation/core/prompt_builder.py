@@ -46,6 +46,9 @@ from ..visual.common import (
     get_speaker_gender_safe,
     resolve_default_speakers_gender,
     sanitize_character_hair,
+    extract_skin_tone,
+    has_explicit_skin_tone,
+    enforce_skin_tone_continuity,
     _split_sentences_safe,
     _clean_character_clause,
     build_character_cast,
@@ -279,11 +282,22 @@ def _build_user_context(
             )
 
     if general_prompt:
+        skin_anchor_notes = []
+        if char_anchors.get("char1_skin"):
+            skin_anchor_notes.append(f"Character 1 = {char_anchors['char1_skin']}")
+        if char_anchors.get("has_two_characters") in (True, "True") and char_anchors.get("char2_skin"):
+            skin_anchor_notes.append(f"Character 2 = {char_anchors['char2_skin']}")
+        locked_skin_line = (
+            f"LOCKED SKIN TONE CONTINUITY: {'; '.join(skin_anchor_notes)} (MUST repeat verbatim — zero complexion drift).\n\n"
+            if skin_anchor_notes
+            else ""
+        )
         anchor_block = (
             "MASTER STORY WORLD, PHYSICAL SETTING & CHARACTER ANCHOR (FROM GENERAL PROMPT):\n"
             f">> {general_prompt} <<\n\n"
             "CRITICAL CONTINUITY DIRECTIVE (ABSOLUTE PRECEDENCE):\n"
-            "All scenes MUST take place in this exact physical story world and setting! Inherit the exact characters (ages, genders, hair colors, hairstyles, specific culturally authentic wardrobes), and atmosphere established in this General Prompt!\n\n"
+            "All scenes MUST take place in this exact physical story world and setting! Inherit the exact characters (ages, genders, skin tones, hair colors, hairstyles, specific culturally authentic wardrobes), and atmosphere established in this General Prompt!\n\n"
+            f"{locked_skin_line}"
         )
     else:
         anchor_block = (
@@ -388,14 +402,16 @@ def _build_storyboard_context(
     general_prompt_block = ""
     if general_prompt:
         has_two_chars = char_anchors.get("has_two_characters") in (True, "True") or video_type.strip().upper() == "ROLEPLAY"
+        c1_skin_tag = f" [LOCKED SKIN TONE: {char_anchors['char1_skin']}]" if char_anchors.get("char1_skin") else ""
+        c2_skin_tag = f" [LOCKED SKIN TONE: {char_anchors['char2_skin']}]" if char_anchors.get("char2_skin") else ""
         if has_two_chars:
             char_continuity_lines = (
-                f"   - Character 1 (Protagonist / PERSON_ONE): {char_anchors['char1_desc']}\n"
-                f"   - Character 2 (Counterpart / PERSON_TWO): {char_anchors['char2_desc']}\n"
+                f"   - Character 1 (Protagonist / PERSON_ONE): {char_anchors['char1_desc']}{c1_skin_tag}\n"
+                f"   - Character 2 (Counterpart / PERSON_TWO): {char_anchors['char2_desc']}{c2_skin_tag}\n"
             )
         else:
             char_continuity_lines = (
-                f"   - Solo Protagonist: {char_anchors['char1_desc']} (SOLO protagonist format — do NOT add a second companion unless the specific scene beat requires social contrast).\n"
+                f"   - Solo Protagonist: {char_anchors['char1_desc']}{c1_skin_tag} (SOLO protagonist format — do NOT add a second companion unless the specific scene beat requires social contrast).\n"
             )
         general_prompt_block = (
             "MASTER STORY WORLD, PHYSICAL SETTING & CHARACTER ANCHOR (FROM GENERAL PROMPT):\n"
@@ -409,7 +425,7 @@ def _build_storyboard_context(
             f"{char_continuity_lines}"
             "Diffusion models generate EACH scene image independently with zero memory of other scenes! "
             "Therefore, in EVERY single scene prompt below, you MUST explicitly repeat the featured character's exact demographic (17-year-old high-school senior with realistic late-teen 1:7 head-to-body proportions, defined jawline, proportional shoulders, and lean athletic teenage build), "
-            "exact hair color, exact hairstyle, and COMPLETE locked layered wardrobe (explicitly repeating BOTH upper layered garment AND lower garment such as trousers, chinos, or skirt — omit shoes/footwear in waist-up, chest-up, mid-thigh, and medium shots)! "
+            "exact skin tone / complexion, exact hair color, exact hairstyle, and COMPLETE locked layered wardrobe (explicitly repeating BOTH upper layered garment AND lower garment such as trousers, chinos, or skirt — omit shoes/footwear in waist-up, chest-up, mid-thigh, and medium shots)! "
             "Write purely positive visual descriptions without 'NO ...' or 'NOT ...' clauses.\n\n"
         )
 
@@ -640,6 +656,12 @@ class VisualPromptBuilder:
                 logger.debug("[%s] Prompt preview: %s…", script_id, visual_prompt[:120])
                 time.sleep(0.2)  # Slot cooldown
                 allow_gift_box = is_present_heteronym_topic(topic=topic, label=label)
+                anchors = extract_or_build_character_anchors(
+                    general_prompt=general_prompt or anchor_environment,
+                    speakers_gender=speakers_gender,
+                    video_type=video_type,
+                )
+                visual_prompt = enforce_skin_tone_continuity(visual_prompt, anchors, scene_key=scene_name)
                 return sanitize_and_style_prompt(
                     visual_prompt,
                     allow_gift_box=allow_gift_box,
@@ -864,6 +886,7 @@ class VisualPromptBuilder:
             if not has_character and anchors.get("continuity_summary"):
                 prompt_str = f"{prompt_str.rstrip('. ')}. {anchors['continuity_summary']}"
 
+            prompt_str = enforce_skin_tone_continuity(prompt_str, anchors, scene_key=sec_key)
             final_prompts[sec_key] = sanitize_and_style_prompt(
                 prompt_str,
                 allow_gift_box=allow_gift_box,

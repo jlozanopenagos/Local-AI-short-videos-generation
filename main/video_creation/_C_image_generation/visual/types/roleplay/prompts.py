@@ -11,7 +11,7 @@ ROLEPLAY_STORYBOARD_SYSTEM_GRAMMAR = (
     "       - Hook [SCENARIO THRESHOLD TWO-SHOT]: Medium-wide 35mm diagonal shot crossing a physical threshold (archway, curtain edge, counter). STRICTLY ZERO FOURTH-WALL EYE CONTACT. Characters interact exclusively with each other in situational tension (waist-up / mid-thigh framing — omit footwear).\n"
     "       - Dialogue_Part_1 [SOLO 3/4 ANGLED WAIST-UP DIALOGUE ON PERSON_ONE]: 50mm lens, waist-up / mid-torso framing showing full shoulders, torso, and arms, turned 3/4 right looking off-camera toward PERSON_TWO (zero camera eye contact), active mid-sentence hand gesture or setting prop interaction, dramatic side-key lighting on PERSON_ONE showing dilemma or questioning (PERSON_TWO is strictly off-camera). Repeat complete locked layered upper + lower garments (omit footwear).\n"
     "       - Dialogue_Part_2 [180° REVERSE 3/4 ANGLED WAIST-UP DIALOGUE ON PERSON_TWO]: 50mm lens, 180° reverse 3/4 angle turned left looking off-camera toward PERSON_ONE (optional soft-focus foreground shoulder OTS cue, zero camera eye contact), waist-up / mid-torso framing, calm reassuring hand gesture or relaxed counter lean with warm fill light on PERSON_TWO. Repeat complete locked layered upper + lower garments (omit footwear).\n"
-    "       - Dialogue_Part_3 [90° SIDE PROFILE / TOP-DOWN TWO-SHOT PROP INTERACTION]: 50mm lens. The camera shifts 90° to a side-profile or high-angle table overview showing BOTH characters actively examining or manipulating an authentic physical prop from the setting. Breaks the solo sequence with collaborative interaction.\n"
+    "       - Dialogue_Part_3 [90° EYE-LEVEL SIDE-PROFILE TWO-SHOT TURNING POINT]: 50mm lens. The camera shifts 90° to an eye-level side-profile two-shot showing BOTH characters facing each other in lively emotional reaction (realization, playful clarification, or shared humor) directly matching the dialogue_part_3 script. Breaks the solo sequence with expressive dialogue chemistry; only include a setting prop if the script genuinely mentions one (never force characters to stare down at an unrelated map, menu, or document).\n"
     "       - Dialogue_Part_4 [SOLO MEDIUM-WIDE 3/4 DYNAMIC MOTION ON PERSON_ONE]: 35mm lens. Wider knees-up / hips-up dynamic motion framing (clearly wider camera distance and active stepping-forward stance than Part 1) capturing PERSON_ONE gesturing boldly with clarity, confidence, and determination (PERSON_TWO is strictly off-camera; omit footwear).\n"
     "       - Payoff [CELEBRATORY TWO-SHOT]: 28mm wide cinematic lens, dramatic backlighting, shared celebratory triumph in motion."
 )
@@ -22,7 +22,7 @@ ROLEPLAY_SINGLE_SCENE_PROGRESSION = (
     "- HOOK: Medium-wide 35mm threshold two-shot (both characters, 0% camera eye contact).\n"
     "- DIALOGUE_PART_1: Solo 50mm 3/4 angled waist-up / mid-torso shot on PERSON_ONE turned right looking off-camera toward PERSON_TWO, active mid-sentence hand gesture/prop (PERSON_TWO off-camera).\n"
     "- DIALOGUE_PART_2: 180° reverse 50mm 3/4 angled waist-up / mid-torso shot on PERSON_TWO turned left looking off-camera toward PERSON_ONE (or soft-focus foreground shoulder OTS cue), calm reassuring gesture or counter lean.\n"
-    "- DIALOGUE_PART_3: 90° side profile or top-down 50mm two-shot prop interaction (both characters).\n"
+    "- DIALOGUE_PART_3: 90° eye-level side-profile 50mm two-shot facing each other in emotional realization or playful confirmation driven by the dialogue (both characters; prop only if script-relevant).\n"
     "- DIALOGUE_PART_4: Solo wider 35mm knees-up / hips-up 3/4 dynamic motion shot on PERSON_ONE stepping forward or gesturing boldly (PERSON_TWO off-camera).\n"
     "- PAYOFF: Celebratory 28mm wide action two-shot in motion (both characters)."
 )
@@ -57,11 +57,12 @@ def build_roleplay_single_scene_goal(scene_lower: str, p1_word: str = "boy", p2_
         )
     elif scene_lower in ["dialogue_part_3", "part_3"]:
         shot_direction = (
-            f"\n6. CINEMATIC SHOT VARIATION — 90° SIDE PROFILE / TOP-DOWN TWO-SHOT PROP INTERACTION (50mm LENS): "
-            f"Camera shifts 90° to a dynamic side profile or high-angle table overview! "
-            f"Both characters (one {p1_g} and one {p2_g}) are visible actively examining or interacting with an authentic physical prop "
-            f"(pointing to details, examining an item, interacting with objects on table/counter). "
-            f"This breaks the solo dialogue sequence with collaborative environmental interaction."
+            f"\n6. CINEMATIC SHOT VARIATION — 90° EYE-LEVEL SIDE-PROFILE TWO-SHOT TURNING POINT (50mm LENS): "
+            f"Camera shifts 90° to a dynamic eye-level side-profile two-shot! "
+            f"Both characters (one {p1_g} and one {p2_g}) are visible facing each other with expressive animated gestures, "
+            f"realization, amusement, or playful debate directly representing what they say in dialogue_part_3. "
+            f"Only involve a physical prop from the setting if the dialogue itself genuinely calls for one — "
+            f"never force characters to stare down at an unrelated map, menu, catalog, or document."
         )
     elif scene_lower in ["dialogue_part_4", "part_4"]:
         shot_direction = (
@@ -100,7 +101,7 @@ def build_roleplay_storyboard_task(p1_word: str, p2_word: str) -> str:
         f"   - HOOK [ESTABLISHING TWO-SHOT (35mm LENS)]: Both characters in frame. Waist-up / mid-thigh 35mm establishing shot across table, counter, or threshold (omit footwear). Both {p1_word} and {p2_word} are visible engaged in dialogue. STRICTLY ZERO FOURTH-WALL EYE CONTACT.\n"
         f"   - DIALOGUE_PART_1 [SOLO 3/4 ANGLED WAIST-UP DIALOGUE ON PERSON_ONE (50mm LENS)]: ONLY PERSON_ONE ({p1_word}) is featured (PERSON_TWO is off-camera). Waist-up / mid-torso framing showing full shoulders, torso, arms, and upper trousers/skirt (never a tight static passport head-crop; omit footwear). Turned at a 3/4 angle looking off-camera toward PERSON_TWO (zero straight-on frontal camera stare), mid-sentence with an active hand gesture or holding/touching an authentic setting prop, under dramatic side-key lighting.\n"
         f"   - DIALOGUE_PART_2 [180° REVERSE 3/4 ANGLED WAIST-UP DIALOGUE ON PERSON_TWO (50mm LENS)]: 180° reverse-angle switch focusing on PERSON_TWO ({p2_word}) (PERSON_ONE is off-camera, or optional soft-focus foreground shoulder edge for over-the-shoulder depth). Waist-up / mid-torso framing showing full shoulders, torso, arms, and upper trousers/skirt (omit footwear), turned at a 3/4 reverse angle looking off-camera toward PERSON_ONE (zero straight-on frontal camera stare), leaning relaxed against a counter/railing or gesturing reassuringly with warm fill light.\n"
-        f"   - DIALOGUE_PART_3 [90° SIDE PROFILE / TOP-DOWN TWO-SHOT PROP INTERACTION (50mm LENS)]: Both characters in frame! Camera shifts 90° to a dynamic side profile or high-angle table overview. Both {p1_word} and {p2_word} are visible actively examining or manipulating an authentic physical prop (menu, map, book, tool, coffee cup, document with cartoon doodles).\n"
+        f"   - DIALOGUE_PART_3 [90° EYE-LEVEL SIDE-PROFILE TWO-SHOT TURNING POINT (50mm LENS)]: Both characters in frame facing each other at eye level! Camera shifts 90° to a side-profile two-shot showing {p1_word} and {p2_word} reacting to the conversational turning point (enlightened realization, playful clarification, animated hand gestures, or genuine shared humor) that directly depicts the dialogue_part_3 lines. Involve a setting prop ONLY if the dialogue genuinely calls for it — NEVER invent or force an unrelated map, menu, catalog, or document.\n"
         f"   - DIALOGUE_PART_4 [SOLO MEDIUM-WIDE 3/4 DYNAMIC MOTION ON PERSON_ONE (35mm LENS)]: ONLY PERSON_ONE ({p1_word}) is in frame. Clearly wider knees-up / hips-up 35mm framing and distinct stepping-forward posture from Part 1 (omit footwear), showing {p1_word} moving or gesturing boldly with clarity and newfound confidence. PERSON_TWO is strictly off-camera!\n"
         f"   - PAYOFF [CELEBRATORY ACTION TWO-SHOT (28mm LENS)]: Both characters in dynamic motion. 28mm wide cinematic lens, dramatic backlighting, shared celebratory mastery.\n\n"
         f"2. ZERO-AMBIGUITY CHARACTER DESCRIPTION, FULL OUTFIT & OFF-CAMERA EYELINE:\n"

@@ -5,6 +5,8 @@ import { cancelJob } from '../api'
 
 interface JobQueueViewProps {
   jobs: Job[]
+  updatedAt: Date | null
+  loadFailed: boolean
   selectedJobId: string | null
   onSelectJob: (jobId: string) => void
   onRefresh: () => void
@@ -13,16 +15,23 @@ interface JobQueueViewProps {
 
 export const JobQueueView: React.FC<JobQueueViewProps> = ({
   jobs,
+  updatedAt,
+  loadFailed,
   selectedJobId,
   onSelectJob,
   onRefresh,
   onCancelJob,
 }) => {
+  const [cancelError, setCancelError] = React.useState<string | null>(null)
   const [cancelling, setCancelling] = React.useState<string | null>(null)
   const [liveLogs, setLiveLogs] = React.useState<string[]>([])
   const terminalRef = React.useRef<HTMLDivElement>(null)
 
-  const activeJob = jobs.find((j) => j.job_id === selectedJobId) || jobs[0] || null
+  const activeJob =
+    jobs.find((j) => j.job_id === selectedJobId) ||
+    jobs.find((j) => j.status === 'running') ||
+    jobs[0] ||
+    null
 
   // Connect WebSocket to active job
   React.useEffect(() => {
@@ -31,14 +40,17 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
       return
     }
 
+    let cancelled = false
     setLiveLogs(activeJob.logs || [])
 
-    const wsUrl = `ws://${window.location.host}/ws/jobs/${activeJob.job_id}`
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const wsUrl = `${wsProto}//${window.location.host}/ws/jobs/${activeJob.job_id}`
     let ws: WebSocket | null = null
 
     try {
       ws = new WebSocket(wsUrl)
       ws.onmessage = (event) => {
+        if (cancelled) return
         try {
           const data = JSON.parse(event.data)
           if (data.type === 'job_log' && data.log) {
@@ -61,9 +73,16 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
     }
 
     return () => {
+      cancelled = true
       if (ws) ws.close()
     }
   }, [activeJob?.job_id])
+
+  // Keep liveLogs synced if polling brings newer logs for the currently selected job
+  React.useEffect(() => {
+    if (!activeJob?.logs) return
+    setLiveLogs((prev) => (activeJob.logs.length > prev.length ? activeJob.logs : prev))
+  }, [activeJob?.job_id, activeJob?.logs])
 
   // Auto-scroll terminal
   React.useEffect(() => {
@@ -73,20 +92,19 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
   }, [liveLogs])
 
   const handleCancel = async (jobId: string) => {
+    setCancelError(null)
     setCancelling(jobId)
     const timeStr = new Date().toLocaleTimeString()
     setLiveLogs((prev) => [
       ...prev,
       `[${timeStr}] Cancellation requested by user. Terminating active tasks...`,
     ])
-    if (onCancelJob) {
-      onCancelJob(jobId)
-    }
     try {
       await cancelJob(jobId)
+      onCancelJob?.(jobId)
       onRefresh()
     } catch (err) {
-      alert(`Could not cancel job: ${err instanceof Error ? err.message : String(err)}`)
+      setCancelError(`Could not cancel job #${jobId}: ${err instanceof Error ? err.message : String(err)}. Try again.`)
     } finally {
       setCancelling(null)
     }
@@ -129,22 +147,23 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
   }
 
   return (
-    <section style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 1fr) 2fr', gap: '20px' }} aria-label="job queue and worker console">
+    <section className="job-workspace" aria-label="job queue and worker console">
       {/* Jobs List */}
       <div className="card">
         <div className="card-title">
           <span>job queue ({jobs.length})</span>
           <button className="btn btn-outline btn-sm" onClick={onRefresh}>
             <RefreshCw size={13} />
-            <span>refresh</span>
+            <span>{loadFailed ? 'Retry' : 'Refresh'}</span>
           </button>
         </div>
 
-        {jobs.length === 0 ? (
-          <div style={{ color: 'var(--text-muted)', fontSize: '13px', textAlign: 'center', padding: '30px' }}>
-            no jobs queued yet. select a script from the catalog to start a job.
-          </div>
-        ) : (
+        {loadFailed && <p role="status">{updatedAt ? `Could not refresh jobs. Last updated at ${updatedAt.toLocaleTimeString()}.` : 'Could not load jobs. Select Retry to reconnect.'}</p>}
+        {cancelError && <p role="alert">{cancelError}</p>}
+        {!loadFailed && jobs.length === 0 && (
+          <p role="status">{updatedAt ? 'No jobs yet. Open the Script Catalog to start a job.' : 'Loading jobs…'}</p>
+        )}
+        {jobs.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {jobs.map((job) => {
               const isSelected = activeJob?.job_id === job.job_id
@@ -153,16 +172,17 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
               return (
                 <div
                   key={job.job_id}
+                  data-job-id={job.job_id}
                   onClick={() => onSelectJob(job.job_id)}
                   style={{
-                    background: isSelected ? 'var(--bg-card-hover)' : 'var(--bg-input)',
+                    background: isSelected ? 'var(--accent-subtle)' : 'var(--bg-input)',
                     border: `1px solid ${isSelected ? 'var(--border-focus)' : 'var(--border)'}`,
                     borderRadius: '8px',
                     padding: '12px',
                     cursor: 'pointer',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <div className="studio-section-heading" style={{ marginBottom: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <strong style={{ fontSize: '14px', color: 'var(--text-main)' }}>
                         #{job.job_id} — {job.stage.toLowerCase()}
@@ -174,6 +194,18 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
                       ) : null}
                     </div>
                     {renderStatusBadge(job.status)}
+                    <button
+                      className="btn btn-outline btn-sm"
+                      type="button"
+                      aria-label={`View logs for job ${job.job_id}`}
+                      aria-pressed={isSelected}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSelectJob(job.job_id)
+                      }}
+                    >
+                      View logs
+                    </button>
                   </div>
 
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>
@@ -181,6 +213,9 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
                   </div>
 
                   {/* Progress Bar */}
+                  {job.status === 'failed' && (
+                    <p>{job.error || 'Job failed. View logs for details before queueing another run.'}</p>
+                  )}
                   {job.progress && job.progress.total > 0 && (
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '2px' }}>
@@ -234,7 +269,7 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
 
         <div className="terminal-window" ref={terminalRef}>
           {liveLogs.length === 0 ? (
-            <div style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
+            <div style={{ color: 'var(--terminal-muted)', fontStyle: 'italic' }}>
               Worker standby. Live task logs will stream here automatically.
             </div>
           ) : (
