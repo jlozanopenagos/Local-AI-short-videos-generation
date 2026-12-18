@@ -114,33 +114,95 @@ def check_all_services(timeout: float = 5.0) -> Dict[str, Dict[str, Any]]:
     }
 
 
+def disable_process_power_throttling(pid: Optional[int] = None) -> bool:
+    """
+    On Windows, elevates a process to AboveNormal priority and opts it out of
+    Windows 11 EcoQoS (Efficiency Mode / Power Throttling) so background or
+    unfocused AI workers (ComfyUI, llama-server) run at full CPU/GPU speed.
+    """
+    if sys.platform != "win32":
+        return False
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _PROCESS_POWER_THROTTLING_STATE(ctypes.Structure):
+            _fields_ = [
+                ("Version", wintypes.ULONG),
+                ("ControlMask", wintypes.ULONG),
+                ("StateMask", wintypes.ULONG),
+            ]
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.SetPriorityClass.restype = wintypes.BOOL
+        if hasattr(kernel32, "SetProcessInformation"):
+            kernel32.SetProcessInformation.argtypes = [
+                wintypes.HANDLE,
+                ctypes.c_int,
+                ctypes.c_void_p,
+                wintypes.DWORD,
+            ]
+            kernel32.SetProcessInformation.restype = wintypes.BOOL
+
+        ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000
+        PROCESS_SET_INFORMATION = 0x0200
+        PROCESS_POWER_THROTTLING = 4
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1
+
+        close_needed = False
+        if pid is None:
+            h_proc = kernel32.GetCurrentProcess()
+        elif int(pid) > 0:
+            h_proc = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, int(pid))
+            close_needed = True
+        else:
+            return False
+
+        if not h_proc:
+            return False
+
+        try:
+            prio_ok = bool(kernel32.SetPriorityClass(h_proc, ABOVE_NORMAL_PRIORITY_CLASS))
+            eco_ok = False
+            if hasattr(kernel32, "SetProcessInformation"):
+                state = _PROCESS_POWER_THROTTLING_STATE(
+                    Version=PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                    ControlMask=PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                    StateMask=0,
+                )
+                eco_ok = bool(
+                    kernel32.SetProcessInformation(
+                        h_proc,
+                        PROCESS_POWER_THROTTLING,
+                        ctypes.byref(state),
+                        ctypes.sizeof(state),
+                    )
+                )
+            return prio_ok or eco_ok
+        finally:
+            if close_needed:
+                kernel32.CloseHandle(h_proc)
+    except Exception:
+        return False
+
+
 def prevent_windows_throttling(verbose: bool = False) -> None:
     """
     On Windows, sets the current process, ComfyUI, and LLM server processes
-    to 'AboveNormal' priority. This prevents Windows from applying EcoQoS
-    or Efficiency Mode throttling when console windows are minimized.
+    to 'AboveNormal' priority and disables EcoQoS power throttling.
     """
     if sys.platform != "win32":
         return
 
-    import ctypes
-    from ctypes import wintypes
     import subprocess
 
-    kernel32 = ctypes.windll.kernel32
-    kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel32.SetPriorityClass.restype = wintypes.BOOL
-    ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000
-    PROCESS_SET_INFORMATION = 0x0200
+    # 1. Elevate & un-throttle current Python process
+    disable_process_power_throttling(None)
 
-    # 1. Elevate current Python process
-    try:
-        h_cur = kernel32.GetCurrentProcess()
-        kernel32.SetPriorityClass(h_cur, ABOVE_NORMAL_PRIORITY_CLASS)
-    except Exception:
-        pass
-
-    # 2. Elevate processes listening on AI service ports (8188 for ComfyUI, 8080 for LLM)
+    # 2. Elevate & un-throttle processes listening on AI service ports (8188 for ComfyUI, 8080 for LLM)
     for port, name in [(8188, "ComfyUI"), (8080, "LLM")]:
         try:
             cmd = f"(Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue).OwningProcess"
@@ -151,15 +213,8 @@ def prevent_windows_throttling(verbose: bool = False) -> None:
             ).strip().split()
             for pid_str in pids:
                 pid = int(pid_str)
-                if pid > 0:
-                    h_proc = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid)
-                    if h_proc:
-                        try:
-                            kernel32.SetPriorityClass(h_proc, ABOVE_NORMAL_PRIORITY_CLASS)
-                            if verbose:
-                                print(f"  [OK] {name} (PID {pid}) priority elevated to prevent minimization throttling.")
-                        finally:
-                            kernel32.CloseHandle(h_proc)
+                if pid > 0 and disable_process_power_throttling(pid) and verbose:
+                    print(f"  [OK] {name} (PID {pid}) priority elevated & EcoQoS disabled.")
         except Exception:
             pass
 

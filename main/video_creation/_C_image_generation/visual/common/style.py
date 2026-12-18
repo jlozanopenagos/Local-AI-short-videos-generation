@@ -74,6 +74,7 @@ MANDATORY HIGH SCHOOL PROTAGONIST DIRECTIVE (17-YEAR-OLD HIGH-SCHOOL SENIORS —
 Include relevant details such as:
 - approximate age (17-year-old high-school senior, realistic late-teen 1:7 head-to-body proportions, defined jawline, proportional shoulders, lean athletic teenage build)
 - gender when relevant
+- explicit skin tone / complexion (must match the Master Story World / General Prompt exactly across every scene)
 - appearance
 - hairstyle
 - situation-appropriate clothing (layered top garment + explicit trousers/chinos/skirt; omit footwear in waist-up, chest-up, mid-thigh, and medium shots)

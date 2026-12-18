@@ -38,10 +38,10 @@ ROLEPLAY_SCENES = [
         name="dialogue_part_3",
         render_mode="comfy",
         cast_in_frame="both",
-        lens_and_angle="90-degree side profile or high-angle top-down two-shot (50mm lens)",
+        lens_and_angle="90-degree eye-level side-profile two-shot facing each other (50mm lens)",
         gaze="none",
-        emotion_arc="Collaborative environmental interaction breaking the solo close-up sequence",
-        prop_rule="Both characters actively examining or manipulating an authentic physical prop from the setting",
+        emotion_arc="Conversational turning point, realization, or playful confirmation directly reflecting the dialogue_part_3 script",
+        prop_rule="Expressive interpersonal gestures and reactions driven by the dialogue; involve a setting prop only when naturally relevant (never force an unrelated map, menu, or document)",
     ),
     SceneSpec(
         name="dialogue_part_4",

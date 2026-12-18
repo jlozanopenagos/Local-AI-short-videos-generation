@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { SheetsSyncStatus, SheetsSyncRecord } from '../types'
 import { fetchSheetsSyncStatus, startSheetsSync, startThumbnailTitlesSync, resetSheetsSyncStatus } from '../api'
+import { IS_DEMO_MODE, isDemoModeBlockedError } from '../demo/config'
 
 interface GoogleSheetsSyncViewProps {
   onSelectScript: (scriptId: string) => void
@@ -46,6 +47,7 @@ export const GoogleSheetsSyncView: React.FC<GoogleSheetsSyncViewProps> = ({ onSe
 
   useEffect(() => {
     loadStatus()
+    if (IS_DEMO_MODE) return
     const timer = setInterval(() => {
       loadStatus()
     }, syncStatus?.status === 'running' || isStarting ? 800 : 3000)
@@ -66,8 +68,9 @@ export const GoogleSheetsSyncView: React.FC<GoogleSheetsSyncViewProps> = ({ onSe
       await startSheetsSync({ clean_cache: cleanCache, apply_changes: applyChanges })
       await loadStatus()
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
       setIsStarting(false)
+      if (isDemoModeBlockedError(err)) return
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -78,8 +81,9 @@ export const GoogleSheetsSyncView: React.FC<GoogleSheetsSyncViewProps> = ({ onSe
       await startThumbnailTitlesSync({ apply_changes: applyChanges })
       await loadStatus()
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
       setIsStarting(false)
+      if (isDemoModeBlockedError(err)) return
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -88,6 +92,7 @@ export const GoogleSheetsSyncView: React.FC<GoogleSheetsSyncViewProps> = ({ onSe
       await resetSheetsSyncStatus()
       await loadStatus()
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setErrorMsg(err instanceof Error ? err.message : String(err))
     }
   }

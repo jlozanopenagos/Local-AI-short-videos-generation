@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { ScriptSummary } from '../types'
 import { fetchScripts, refreshScriptCache } from '../api'
+import { isDemoModeBlockedError } from '../demo/config'
 
 export type BingoColor = 'grey' | 'red' | 'yellow' | 'orange' | 'green'
 
@@ -82,6 +83,10 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
       try {
         await refreshScriptCache()
       } catch (err) {
+        if (isDemoModeBlockedError(err)) {
+          setIsRefreshing(false)
+          return
+        }
         console.error('Failed to refresh cache:', err)
       }
     } else {
@@ -275,12 +280,12 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
 
           {/* Orange: Thumbnail Done */}
           <div className="bingo-stat-item">
-            <span className="bingo-stat-label" style={{ color: '#fb923c' }}>
+            <span className="bingo-stat-label" style={{ color: 'var(--rust)' }}>
               <ImageIcon size={13} />
               <span>orange (thumbnail)</span>
             </span>
             <div className="bingo-stat-num-wrap">
-              <span className="bingo-stat-value" style={{ color: '#fb923c' }}>{stats.orangeCount}</span>
+              <span className="bingo-stat-value" style={{ color: 'var(--rust)' }}>{stats.orangeCount}</span>
               <span className="bingo-stat-pct">({stats.orangePct}%)</span>
             </div>
             <span className="bingo-stat-sub">+ thumbnail ready</span>
@@ -290,12 +295,12 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
 
           {/* Yellow: Images Done */}
           <div className="bingo-stat-item">
-            <span className="bingo-stat-label" style={{ color: '#facc15' }}>
+            <span className="bingo-stat-label" style={{ color: 'var(--matrix-images)' }}>
               <Layers size={13} />
               <span>yellow (images)</span>
             </span>
             <div className="bingo-stat-num-wrap">
-              <span className="bingo-stat-value" style={{ color: '#facc15' }}>{stats.yellowCount}</span>
+              <span className="bingo-stat-value" style={{ color: 'var(--matrix-images)' }}>{stats.yellowCount}</span>
               <span className="bingo-stat-pct">({stats.yellowPct}%)</span>
             </div>
             <span className="bingo-stat-sub">+ scene images ready</span>
@@ -305,12 +310,12 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
 
           {/* Red: Voices Done */}
           <div className="bingo-stat-item">
-            <span className="bingo-stat-label" style={{ color: '#f43f5e' }}>
+            <span className="bingo-stat-label" style={{ color: 'var(--danger)' }}>
               <Music size={13} />
               <span>red (voices)</span>
             </span>
             <div className="bingo-stat-num-wrap">
-              <span className="bingo-stat-value" style={{ color: '#f43f5e' }}>{stats.redCount}</span>
+              <span className="bingo-stat-value" style={{ color: 'var(--danger)' }}>{stats.redCount}</span>
               <span className="bingo-stat-pct">({stats.redPct}%)</span>
             </div>
             <span className="bingo-stat-sub">+ voice audio ready</span>
@@ -517,11 +522,12 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
               const id = item.script_id || item.id
               const isSelected = activeScriptId === id
               const status = item.bingoStatus
+              const stage = { green: '5 · Video', orange: '4 · Thumbnail', yellow: '3 · Images', red: '2 · Voice', grey: '1 · Script' }[status]
 
               return (
                 <div
                   key={id}
-                  title={`${id}: ${item.topic || 'no topic'}\nstatus: ${status}\n(click to inspect · double-click to open studio)`}
+                  title={`${id}: ${item.topic || 'no topic'}\nstage: ${stage}\n(click to inspect · double-click to open studio)`}
                   onClick={() => setActiveScriptId(isSelected ? null : id)}
                   onDoubleClick={() => onSelectScript(id)}
                   className={`bingo-tile status-${status} ${isSelected ? 'selected' : ''}`}
@@ -529,8 +535,8 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
                   {/* ID Code ONLY */}
                   <span className="bingo-tile-id">{id}</span>
 
-                  {/* Subtle Status Mini Dot */}
-                  <span className={`bingo-tile-dot dot-${status}`} />
+                  <span className={`bingo-tile-dot dot-${status}`} aria-hidden="true" />
+                  <span className="bingo-tile-stage" title={stage} aria-label={stage}>{stage[0]}</span>
                 </div>
               );
             })}
@@ -542,23 +548,23 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
           <div className="bingo-legend-items">
             <span className="legend-item">
               <span className="legend-dot" style={{ background: 'var(--success)' }} />
-              <strong>green:</strong> video assembled
+              <strong>5:</strong> video assembled
             </span>
             <span className="legend-item">
-              <span className="legend-dot" style={{ background: '#fb923c' }} />
-              <strong>orange:</strong> + thumbnail done
+              <span className="legend-dot" style={{ background: 'var(--rust)' }} />
+              <strong>4:</strong> thumbnail done
             </span>
             <span className="legend-item">
-              <span className="legend-dot" style={{ background: '#facc15' }} />
-              <strong>yellow:</strong> + images done
+              <span className="legend-dot" style={{ background: 'var(--matrix-images)' }} />
+              <strong>3:</strong> images done
             </span>
             <span className="legend-item">
-              <span className="legend-dot" style={{ background: '#f43f5e' }} />
-              <strong>red:</strong> + voice done
+              <span className="legend-dot" style={{ background: 'var(--danger)' }} />
+              <strong>2:</strong> voice done
             </span>
             <span className="legend-item">
               <span className="legend-dot" style={{ background: 'var(--border)' }} />
-              <strong>grey:</strong> script only
+              <strong>1:</strong> script only
             </span>
           </div>
 

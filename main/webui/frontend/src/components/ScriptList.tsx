@@ -15,8 +15,11 @@ import {
 } from 'lucide-react'
 import type { ScriptSummary, ScriptFacets, StageState, JobStage } from '../types'
 import { fetchScriptCatalog, createJob, refreshScriptCache, toggleScriptStage } from '../api'
+import { isDemoModeBlockedError } from '../demo/config'
 
 interface ScriptListProps {
+  active: boolean
+  readyCatalogRequest: number
   onSelectScript: (scriptId: string) => void
   onJobStarted: (jobId: string) => void
 }
@@ -28,6 +31,8 @@ const formatVideoTypeLabel = (raw: string): string => {
 }
 
 export const ScriptList: React.FC<ScriptListProps> = ({
+  active,
+  readyCatalogRequest,
   onSelectScript,
   onJobStarted,
 }) => {
@@ -40,7 +45,7 @@ export const ScriptList: React.FC<ScriptListProps> = ({
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedLang, setSelectedLang] = useState('all')
   const [selectedType, setSelectedType] = useState('all')
-  const [stageFilter, setStageFilter] = useState('all')
+  const [stageFilter, setStageFilter] = useState(readyCatalogRequest ? 'ready_for_assembly' : 'all')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(24)
   const [totalCount, setTotalCount] = useState(0)
@@ -66,13 +71,24 @@ export const ScriptList: React.FC<ScriptListProps> = ({
     return () => clearTimeout(timer)
   }, [searchInput])
 
+  useEffect(() => {
+    if (!readyCatalogRequest) return
+    setSearchInput('')
+    setSearchTerm('')
+    setSelectedLang('all')
+    setSelectedType('all')
+    setStageFilter('ready_for_assembly')
+    setPage(1)
+  }, [readyCatalogRequest])
+
   // Global '/' shortcut to focus ID search bar
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!active || document.querySelector('dialog[open]')) return
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return
-      const active = document.activeElement
-      const tag = active?.tagName?.toLowerCase()
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (active as HTMLElement)?.isContentEditable) {
+      const focused = document.activeElement
+      const tag = focused?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (focused as HTMLElement)?.isContentEditable) {
         return
       }
       e.preventDefault()
@@ -81,7 +97,7 @@ export const ScriptList: React.FC<ScriptListProps> = ({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
+  }, [active])
 
   const loadData = useCallback(async () => {
     const reqId = ++requestSeqRef.current
@@ -115,8 +131,8 @@ export const ScriptList: React.FC<ScriptListProps> = ({
   }, [page, pageSize, searchTerm, selectedLang, selectedType, stageFilter])
 
   useEffect(() => {
-    loadData()
-  }, [loadData])
+    if (active) void loadData()
+  }, [active, loadData])
 
   const handleSearchChange = (val: string) => {
     setSearchInput(val)
@@ -144,6 +160,7 @@ export const ScriptList: React.FC<ScriptListProps> = ({
       await refreshScriptCache()
       await loadData()
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       console.error('Cache refresh failed:', err)
     } finally {
       setLoading(false)
@@ -185,10 +202,11 @@ export const ScriptList: React.FC<ScriptListProps> = ({
     const ids = Array.from(selectedIds)
     setBatchActionLoading(stage)
     try {
-      const job = await createJob(stage, ids, { force: true })
+      const job = await createJob(stage, ids, { force: false, ...(stage === 'assembly' ? { skip_existing: true } : {}) })
       clearSelection()
       onJobStarted(job.job_id)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       alert(`Batch job failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBatchActionLoading(null)
@@ -228,6 +246,10 @@ export const ScriptList: React.FC<ScriptListProps> = ({
     try {
       await toggleScriptStage(scriptId, stageKey, targetState)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) {
+        loadData()
+        return
+      }
       alert(`Could not toggle stage ${stageKey} for ${scriptId}: ${err instanceof Error ? err.message : String(err)}`)
       loadData()
     }
@@ -426,7 +448,7 @@ export const ScriptList: React.FC<ScriptListProps> = ({
                   <tr
                     key={s.script_id}
                     onClick={() => onSelectScript(s.script_id)}
-                    style={{ background: isSelected ? 'var(--bg-card-hover)' : undefined }}
+                    style={{ background: isSelected ? 'var(--accent-subtle)' : undefined }}
                   >
                     <td onClick={(e) => e.stopPropagation()}>
                       <input
@@ -460,7 +482,7 @@ export const ScriptList: React.FC<ScriptListProps> = ({
                         {renderClickableBadge(s.script_id, 'scripts', 'Script', stages.scripts)}
                         {renderClickableBadge(s.script_id, 'images', 'Images', stages.images)}
                         {renderClickableBadge(s.script_id, 'voice', 'Voice', stages.voice)}
-                        {renderClickableBadge(s.script_id, 'thumbnails', 'Thumb', stages.thumbnails)}
+                        {renderClickableBadge(s.script_id, 'thumbnails', 'Thumbnail', stages.thumbnails)}
                         {renderClickableBadge(s.script_id, 'assembly', 'Video', stages.assembly)}
                         {stages.drive === 'done' && (
                           <span

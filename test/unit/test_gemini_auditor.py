@@ -382,6 +382,49 @@ class TestGeminiAuditor(unittest.TestCase):
         for leaked in ("not a child", "no young children", "no bulging eyes"):
             self.assertNotIn(leaked, res2.lower())
 
+    @patch("core.gemini_auditor.requests.post")
+    def test_extract_and_request_explicit_skin_tone_anchors(self, mock_post):
+        """Verify skin: fields parse into char1_skin/char2_skin and audit payload requests explicit skin tone."""
+        sample = (
+            "[CHARACTER_ANCHORS]\n"
+            "CHAR_1: 19-year-old young woman | skin: fair peach skin | hair: dark ponytail | attire: cream linen shirt and navy trousers\n"
+            "CHAR_2: 19-year-old young man | skin: rich deep brown skin | hair: short tapered curls | attire: olive overshirt and chinos\n"
+            "[/CHARACTER_ANCHORS]\n\n"
+            "Medium-wide establishing eye-level shot. Inside a sunny square."
+        )
+        cleaned, anchors = extract_character_anchors_from_output(sample)
+        self.assertEqual(anchors["char1_skin"], "fair peach skin")
+        self.assertEqual(anchors["char2_skin"], "rich deep brown skin")
+        self.assertIn("fair peach skin", anchors["char1_desc"])
+        self.assertIn("rich deep brown skin", anchors["char2_desc"])
+
+        valid_core = (
+            "Medium-wide establishing eye-level shot. Inside a vibrant traditional Madrid chocolateria and churro counter, "
+            "a 19-year-old young woman with fair peach skin and dark wavy hair tied in a high ponytail wears a crisp cream linen blouse under a tailored terracotta waistcoat and high-waisted navy trousers. "
+            "On the marble counter rest ceramic chocolate cups and brass trays under warm amber morning sunbeams casting soft slate-blue directional cast shadows across the tiled floor."
+        )
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": valid_core}]}}]
+        }
+        mock_post.return_value = mock_resp
+
+        script_data = {
+            "id": "SE28",
+            "content_metadata": {
+                "language": "Spanish",
+                "video_type": "EXPRESSION",
+                "topic": "gustar vs caer bien",
+                "speakers_gender": {"Narrator": "female"},
+            },
+            "script_text": '{"hook": "Me gusta vs me cae bien"}',
+        }
+        audit_general_prompt(script_data, api_key="FAKE_KEY")
+        payload_text = mock_post.call_args[1]["json"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("skin: <explicit skin tone/complexion", payload_text)
+        self.assertIn("exact skin tone/complexion", payload_text)
+
 
 if __name__ == "__main__":
     unittest.main()

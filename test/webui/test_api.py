@@ -439,6 +439,52 @@ class TestWebUIApi(unittest.TestCase):
         self.assertEqual(job_req.options["regenerate_prompts"], True)
         self.assertEqual(job_req.options["preserve_general_prompt"], True)
 
+    @patch("webui.routers.scripts._get_state_manager")
+    @patch("webui.routers.scripts.ensure_llama_stopped")
+    @patch("webui.jobs.manager.JobManager.enqueue_job")
+    def test_redo_all_images_empty_general_prompt_resets_anchors_and_thumbnail_brief(
+        self, mock_enqueue, mock_stop_llama, mock_get_sm
+    ):
+        """Verify POST /api/scripts/{id}/redo-all-images with empty general_prompt clears cached anchors & briefs."""
+        mock_sm = MagicMock()
+        mock_sm.script_exists.return_value = True
+        state_doc = {
+            "id": "FR02",
+            "content_metadata": {
+                "language": "french",
+                "video_type": "roleplay",
+                "anchor_environment": "Old environment",
+                "character_anchors": {"char1_desc": "Old char 1"},
+            },
+            "status": {"image_generation": "done", "video_assembly": "done"},
+            "assets": {
+                "general_prompt": "Old general prompt",
+                "character_anchors": {"char1_desc": "Old char 1"},
+                "image_prompts": {"hook": "Old hook"},
+                "thumbnail_roleplay_brief": {"headline": "Old stale brief"},
+            },
+        }
+        mock_sm.get_script_state.return_value = state_doc
+        mock_get_sm.return_value = mock_sm
+
+        fake_job = MagicMock()
+        fake_job.job_id = "JOB_RESET_01"
+        mock_enqueue.return_value = fake_job
+
+        resp = self.client.post("/api/scripts/FR02/redo-all-images", json={"general_prompt": ""})
+        self.assertEqual(resp.status_code, 200)
+
+        _, saved_data = mock_sm.save_script_state.call_args[0]
+        self.assertEqual(saved_data["assets"]["general_prompt"], "")
+        self.assertEqual(saved_data["content_metadata"]["anchor_environment"], "")
+        self.assertNotIn("character_anchors", saved_data["assets"])
+        self.assertNotIn("character_anchors", saved_data["content_metadata"])
+        self.assertNotIn("thumbnail_roleplay_brief", saved_data["assets"])
+        self.assertEqual(saved_data["assets"]["image_prompts"], {})
+
+        job_req = mock_enqueue.call_args[0][0]
+        self.assertFalse(job_req.options["preserve_general_prompt"])
+
     def test_drive_status_endpoint(self):
         """Verify GET /api/drive/status returns drive configuration."""
         with patch("webui.routers.drive.DEFAULT_ROOT_FOLDER_ID", "FAKE_DRIVE_ROOT_ID"):
@@ -619,4 +665,170 @@ class TestWebUIApi(unittest.TestCase):
         self.assertEqual(data["elevenlabs_count"], 1)
         self.assertEqual(data["local_count"], 1)
         self.assertGreater(data["total_estimated_credits"], 0)
+
+    @patch("webui.routers.scripts._get_state_manager")
+    def test_batch_visual_assets_endpoint(self, mock_get_sm):
+        """Verify POST /api/scripts/visual-assets returns thumbnail + ordered scene images and missing markers."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img_dir = root / "images"
+            img_dir.mkdir(parents=True, exist_ok=True)
+            hook_img = img_dir / "script_EE01_hook.png"
+            setup_img = img_dir / "script_EE01_setup.png"
+            thumb_img = root / "thumbnail.png"
+            for f in (hook_img, setup_img, thumb_img):
+                f.write_bytes(b"fake-png")
+
+            mock_sm = MagicMock()
+            mock_sm.script_exists.side_effect = lambda sid: sid == "EE01"
+            mock_sm.get_script_state.return_value = {
+                "id": "EE01",
+                "content_metadata": {
+                    "language": "english",
+                    "video_type": "expression",
+                    "script": {"hook": "Wait a second", "setup": "Listen closely"},
+                },
+                "assets": {
+                    "thumbnail_path": str(thumb_img),
+                    "image_dir": str(img_dir),
+                },
+            }
+            mock_get_sm.return_value = mock_sm
+
+            resp = self.client.post("/api/scripts/visual-assets", json={"script_ids": ["ee01", "MISSING1"]})
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["total"], 2)
+
+            first = data["items"][0]
+            self.assertEqual(first["id"], "EE01")
+            self.assertTrue(first["exists"])
+            self.assertEqual(first["thumbnail_path"], str(thumb_img))
+            self.assertIsNotNone(first["thumbnail_mtime"])
+            self.assertEqual([s["scene_type"] for s in first["scenes"]], ["hook", "setup"])
+            self.assertEqual(first["scenes"][0]["image_file"], str(hook_img))
+
+            missing = data["items"][1]
+            self.assertEqual(missing["id"], "MISSING1")
+            self.assertFalse(missing["exists"])
+            self.assertIsNone(missing["thumbnail_path"])
+            self.assertEqual(missing["scenes"], [])
+
+    @patch("webui.routers.scripts._get_state_manager")
+    @patch("webui.routers.scripts._update_cached_script")
+    @patch("video_creation._F_thumbnail_image_generation.service.generate_thumbnail_for_script")
+    def test_thumbnail_prompt_get_save_clear_and_render(self, mock_gen, mock_update_cache, mock_get_sm):
+        """Verify GET returns saved/preview thumbnail_prompt, PUT saves/clears it, and POST render forwards it."""
+        mock_sm = MagicMock()
+        mock_sm.script_exists.return_value = True
+        state_doc = {
+            "id": "ER01",
+            "content_metadata": {
+                "language": "english",
+                "video_type": "roleplay",
+                "thumbnail_title": "30 seconds to curtain!",
+                "script": {"title": "Theater Superstition", "hook": "30s left!"},
+            },
+            "status": {},
+            "assets": {
+                "thumbnail_roleplay_brief": {
+                    "composition_family": "emotional_close_up",
+                    "requires_illustration": True,
+                    "illustration_prompt": "Saved generated ComfyUI poster prompt for ER01",
+                }
+            },
+        }
+        mock_sm.get_script_state.return_value = state_doc
+        mock_get_sm.return_value = mock_sm
+
+        # 1. GET returns the prompt used in the last render
+        r_get = self.client.get("/api/scripts/ER01")
+        self.assertEqual(r_get.status_code, 200)
+        d_get = r_get.json()
+        self.assertEqual(d_get["thumbnail_prompt"], "Saved generated ComfyUI poster prompt for ER01")
+        self.assertEqual(d_get["thumbnail_prompt_source"], "generated")
+        self.assertFalse(d_get["has_custom_thumbnail_prompt"])
+        self.assertEqual(d_get["thumbnail_composition_family"], "emotional_close_up")
+
+        # 2. PUT saves custom thumbnail_prompt
+        r_put = self.client.put("/api/scripts/ER01", json={"thumbnail_prompt": "Custom sunlit stage curtains scene"})
+        self.assertEqual(r_put.status_code, 200)
+        self.assertEqual(state_doc["content_metadata"]["thumbnail_prompt"], "Custom sunlit stage curtains scene")
+        d_put = r_put.json()
+        self.assertEqual(d_put["thumbnail_prompt"], "Custom sunlit stage curtains scene")
+        self.assertEqual(d_put["thumbnail_prompt_source"], "custom")
+        self.assertTrue(d_put["has_custom_thumbnail_prompt"])
+
+        # 3. POST render-thumbnail forwards custom thumbnail_prompt
+        def _fake_gen(sd, **_kw):
+            sd.setdefault("assets", {})["thumbnail_path"] = "D:/fake/ER01/thumbnail.png"
+            return True
+
+        mock_gen.side_effect = _fake_gen
+        r_render = self.client.post(
+            "/api/scripts/ER01/render-thumbnail",
+            json={"thumbnail_title": "Curtain call!", "thumbnail_prompt": "Brand new custom theatrical backstage prompt"},
+        )
+        self.assertEqual(r_render.status_code, 200)
+        d_render = r_render.json()
+        self.assertEqual(state_doc["content_metadata"]["thumbnail_prompt"], "Brand new custom theatrical backstage prompt")
+        self.assertEqual(d_render["thumbnail_prompt"], "Brand new custom theatrical backstage prompt")
+        self.assertTrue(d_render["has_custom_thumbnail_prompt"])
+
+        # 4. PUT empty clears custom prompt and falls back to saved brief prompt
+        r_clear = self.client.put("/api/scripts/ER01", json={"thumbnail_prompt": "   "})
+        self.assertEqual(r_clear.status_code, 200)
+        self.assertNotIn("thumbnail_prompt", state_doc["content_metadata"])
+        d_clear = r_clear.json()
+        self.assertEqual(d_clear["thumbnail_prompt"], "Saved generated ComfyUI poster prompt for ER01")
+        self.assertEqual(d_clear["thumbnail_prompt_source"], "generated")
+        self.assertFalse(d_clear["has_custom_thumbnail_prompt"])
+
+    @patch("webui.routers.scripts._get_state_manager")
+    @patch("webui.routers.scripts._update_cached_script")
+    @patch("webui.jobs.manager.JobManager.enqueue_job")
+    def test_render_thumbnail_async_job_enqueues_in_queue(self, mock_enqueue, mock_update_cache, mock_get_sm):
+        """Verify POST /api/scripts/{id}/render-thumbnail with async_job=True enqueues THUMBNAILS job."""
+        from webui.jobs.models import JobStage
+
+        mock_sm = MagicMock()
+        mock_sm.script_exists.return_value = True
+        state_doc = {
+            "id": "ER01",
+            "content_metadata": {
+                "language": "english",
+                "video_type": "roleplay",
+                "script": {"title": "Theater Superstition", "hook": "30s left!"},
+            },
+            "status": {"thumbnail_generation": "done"},
+            "assets": {},
+        }
+        mock_sm.get_script_state.return_value = state_doc
+        mock_get_sm.return_value = mock_sm
+
+        fake_job = MagicMock()
+        fake_job.job_id = "THUMB777"
+        mock_enqueue.return_value = fake_job
+
+        resp = self.client.post(
+            "/api/scripts/ER01/render-thumbnail",
+            json={
+                "thumbnail_title": "30 seconds!",
+                "thumbnail_prompt": "Custom theater stage scene",
+                "async_job": True,
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["status"], "queued")
+        self.assertEqual(data["job_id"], "THUMB777")
+        self.assertEqual(state_doc["status"]["thumbnail_generation"], "pending")
+        self.assertEqual(state_doc["content_metadata"]["thumbnail_title"], "30 seconds!")
+        self.assertEqual(state_doc["content_metadata"]["thumbnail_prompt"], "Custom theater stage scene")
+        mock_enqueue.assert_called_once()
+        enq_req = mock_enqueue.call_args.args[0]
+        self.assertEqual(enq_req.stage, JobStage.THUMBNAILS)
+        self.assertEqual(enq_req.script_ids, ["ER01"])
+        self.assertTrue(enq_req.options.get("force"))
+
 

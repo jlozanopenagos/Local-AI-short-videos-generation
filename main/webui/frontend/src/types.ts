@@ -126,6 +126,7 @@ export interface YouTubeMetadata {
 }
 
 export interface ScriptDetail extends ScriptSummary {
+  assembly_prerequisites?: { voice: boolean; images: boolean }
   story_scenario?: string
   base_setting?: string
   lexical_field?: string
@@ -151,6 +152,12 @@ export interface ScriptDetail extends ScriptSummary {
   chalkboard_exercise?: string
   chalkboard_title?: string
   thumbnail_title?: string
+  thumbnail_prompt?: string
+  has_custom_thumbnail_prompt?: boolean
+  thumbnail_prompt_source?: 'custom' | 'generated' | 'preview' | 'none'
+  thumbnail_requires_illustration?: boolean
+  thumbnail_composition_family?: string
+  thumbnail_negative_prompt?: string
   target_expression?: string
 }
 
@@ -160,6 +167,7 @@ export interface ScriptUpdatePayload {
   chalkboard_exercise?: string
   chalkboard_title?: string
   thumbnail_title?: string
+  thumbnail_prompt?: string
   target_expression?: string
   general_prompt?: string
   character_anchors?: Record<string, any>
@@ -167,7 +175,7 @@ export interface ScriptUpdatePayload {
   game_archetype?: string
 }
 
-export type JobStage = 'scripts' | 'voice' | 'images' | 'music' | 'thumbnails' | 'assembly' | 'chalkboard' | 'drive_upload'
+export type JobStage = 'scripts' | 'voice' | 'images' | 'music' | 'thumbnails' | 'assembly' | 'chalkboard' | 'drive_upload' | 'exercise_json'
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface JobProgress {
@@ -231,6 +239,7 @@ export interface SheetsSyncStatus {
 }
 
 export interface ValidatedScriptId {
+  assembly_prerequisites?: { voice: boolean; images: boolean }
   id: string
   exists: boolean
   language?: string | null
@@ -296,6 +305,28 @@ export interface ValidateIdsResponse {
   items: ValidatedScriptId[]
   valid_count: number
   invalid_count: number
+  total: number
+}
+
+export interface VisualAssetScene {
+  scene_type: string
+  label: string
+  image_file: string | null
+  mtime?: number | null
+}
+
+export interface ScriptVisualAssetsItem {
+  id: string
+  exists: boolean
+  language?: string | null
+  type?: string | null
+  thumbnail_path: string | null
+  thumbnail_mtime?: number | null
+  scenes: VisualAssetScene[]
+}
+
+export interface VisualAssetsResponse {
+  items: ScriptVisualAssetsItem[]
   total: number
 }
 

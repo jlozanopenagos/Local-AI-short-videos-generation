@@ -533,13 +533,14 @@ def test_game_and_fun_facts_narrator_casting_excludes_roleplay_actors_and_trims_
 
     rp_warm = record("en_m_roleplay_warm_06", "roleplay_actor")
     rp_quick = record("en_f_roleplay_quick_05", "roleplay_actor")
-    host = record("en_f_us_host_01", "energetic_host", "warm_narrator")
+    retired = record("en_f_us_host_01", "energetic_host", "warm_narrator")
+    host = record("en_f_playful_quiz_host_09", "energetic_host", "warm_narrator")
     narr = record("en_m_narrator_conversational_08", "warm_narrator", "energetic_host")
 
     engine = VoiceCastingEngine()
     lp = get_language_voice_profile("english")
 
-    with patch.object(engine, "_build_candidate_records", return_value=[rp_warm, rp_quick, host, narr]):
+    with patch.object(engine, "_build_candidate_records", return_value=[rp_warm, rp_quick, retired, host, narr]):
         for vtype in ("game", "fun_facts"):
             chosen = engine.select_speaker_voice(
                 open_swara_dir=tmp_path, language="english", gender="male", role="Narrator",
@@ -547,6 +548,7 @@ def test_game_and_fun_facts_narrator_casting_excludes_roleplay_actors_and_trims_
                 lang_profile=lp, used_identities=set(), used_filenames=set(),
                 script_id="EG01", dialect_hint="en_us_neutral",
             )
+            assert chosen != retired[0]
             assert chosen in (host[0], narr[0])
 
     # Recasting off the only clean UK male voice must fall back to a clean US narrator,

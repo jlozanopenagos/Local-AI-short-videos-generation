@@ -13,6 +13,7 @@ from video_creation._B_voice_generation.core.stress_enhancer import (
     enhance_stress_text_for_tts,
     build_stress_style_directive,
     detect_intentional_stress_errors,
+    normalize_homophones_for_tts,
 )
 
 
@@ -120,6 +121,25 @@ class TestStressEnhancer(unittest.TestCase):
         directive = build_stress_style_directive(["record"], language="english", raw_text=text)
         self.assertIn("intentionally makes a pronunciation mistake", directive)
         self.assertIn("verb /ri-KORD/", directive)
+
+    def test_normalize_homophones_for_tts(self):
+        """Verify homophone lessons rewrite 'pear' -> 'pair' for TTS while preserving P-E-A-R and regular text."""
+        text = '"Pair" and "pear" are homophones—don\'t let the spelling of pear trick you!'
+        normalized = normalize_homophones_for_tts(text, language="english")
+        self.assertEqual(
+            normalized,
+            '"Pair" and "pair" are homophones—don\'t let the spelling of pair trick you!',
+        )
+
+        # Cross-paragraph context_text support while never mangling hyphenated spellings
+        seg2 = 'You can\'t buy "a pear of" something, and option B is P-E-A-R.'
+        seg2_norm = normalize_homophones_for_tts(seg2, language="english", context_text=text)
+        self.assertIn('"a pair of"', seg2_norm)
+        self.assertIn("P-E-A-R", seg2_norm)
+
+        # Regular non-homophone sentence stays untouched
+        regular = "I ate a sweet pear for breakfast."
+        self.assertEqual(normalize_homophones_for_tts(regular, language="english"), regular)
 
 
 if __name__ == "__main__":

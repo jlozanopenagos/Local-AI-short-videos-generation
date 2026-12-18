@@ -48,6 +48,7 @@ try:
         build_stress_style_directive,
         detect_intentional_stress_errors,
         enhance_stress_text_for_tts,
+        normalize_homophones_for_tts,
         normalize_multiple_choice_options_for_tts,
     )
     from video_creation._B_voice_generation.core.voice_manager import VoiceManager
@@ -66,6 +67,7 @@ except (ImportError, ModuleNotFoundError):
         build_stress_style_directive,
         detect_intentional_stress_errors,
         enhance_stress_text_for_tts,
+        normalize_homophones_for_tts,
         normalize_multiple_choice_options_for_tts,
     )
     from core.voice_manager import VoiceManager  # type: ignore[no-redef]
@@ -645,6 +647,15 @@ def synthesize_script_voice(
         target_text = normalize_multiple_choice_options_for_tts(text, language=language)
         if target_text != text:
             print(f"  [TTS MC Options Normalized]: '{target_text}'")
+
+        homophone_text = normalize_homophones_for_tts(
+            target_text,
+            language=language,
+            context_text=str(script_data.get("script_text") or ""),
+        )
+        if homophone_text != target_text:
+            target_text = homophone_text
+            print(f"  [TTS Homophone Normalized]: '{target_text}'")
 
         context, style = _build_context_and_style(
             speaker=speaker,

@@ -274,16 +274,6 @@
       "ref_text": "Strange as it sounds, that silent letter wasn't always silent! Curious why we still spell it that way? Here is the wild linguistic twist!"
     },
     {
-      "speaker_id": "en_f_us_host_01",
-      "language": "english",
-      "gender": "female",
-      "accent": "en_us_neutral",
-      "archetypes": ["energetic_host", "warm_narrator"],
-      "seed": 4201,
-      "voice_instruction": "Vibrant General American female trivia host and educator in her mid-twenties, bright crystal-clear voice, fast engaging Shorts momentum and contagious enthusiasm.",
-      "ref_text": "Can you spot the right native idiom before the timer hits zero?! Listen closely to these three clues and lock in your answer!"
-    },
-    {
       "speaker_id": "en_f_us_actor_02",
       "language": "english",
       "gender": "female",

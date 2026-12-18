@@ -196,70 +196,88 @@ class TestMasterThumbnailTemplateMatrix(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_base = Path(tmp)
 
-            # English Game -> 1 thumbnail.png
-            en_state = {
-                "id": "EG01",
+            # Legacy template fallback path (when a category falls back to template renderer) still works cleanly
+            en_legacy_state = {
+                "id": "EC01",
                 "content_metadata": {
                     "language": "english",
-                    "video_type": "game",
+                    "video_type": "fun_facts",
                     "script": {"title": "Theater Superstitions: Break a Leg!"},
                 },
                 "status": {},
                 "assets": {},
             }
-            with patch(
-                "video_creation._F_thumbnail_image_generation.service.get_script_output_dir",
-                side_effect=lambda sid, lang, _b, video_type=None: out_base / lang / (video_type or "default") / f"script_{sid}",
+            with (
+                patch(
+                    "video_creation._F_thumbnail_image_generation.service.resolve_script_video_type",
+                    return_value="custom_legacy",
+                ),
+                patch(
+                    "video_creation._F_thumbnail_image_generation.service.resolve_thumbnail_templates",
+                    return_value=[(None, THUMBNAIL_MODELS_DIR / "english" / "fun_facts" / "template.png")],
+                ),
+                patch(
+                    "video_creation._F_thumbnail_image_generation.service.get_script_output_dir",
+                    side_effect=lambda sid, lang, _b, video_type=None: out_base / lang / (video_type or "default") / f"script_{sid}",
+                ),
             ):
                 ok_en = generate_thumbnail_for_script(
-                    en_state, state_mgr=mock_sm, base_dir=out_base, input_images_dir=THUMBNAIL_MODELS_DIR
+                    en_legacy_state, state_mgr=mock_sm, base_dir=out_base, input_images_dir=THUMBNAIL_MODELS_DIR
                 )
             self.assertTrue(ok_en)
-            en_thumb = Path(en_state["assets"]["thumbnail_path"])
+            en_thumb = Path(en_legacy_state["assets"]["thumbnail_path"])
             self.assertEqual(en_thumb.name, "thumbnail.png")
             self.assertTrue(en_thumb.is_file())
-            self.assertNotIn("thumbnail_variants", en_state["assets"])
+            self.assertNotIn("thumbnail_variants", en_legacy_state["assets"])
             with Image.open(en_thumb) as im_en:
                 self.assertEqual(im_en.size, (576, 1024))
 
-            # Spanish scripts across all 4 categories -> 2 distinct PNGs (LatAm + Spain)
-            for sid, vtype, title in (
-                ("SE01", "expression", "Tomar el pelo: Cómo se usa"),
-                ("SG01", "game", "Desafío Español: ¿Qué Significa?"),
-                ("SR01", "roleplay", "En el Restaurante"),
-                ("SF01", "fun_facts", "Curiosidad del Español: El Origen"),
+            # All 4 modern Spanish categories (EXPRESSION, GAME, ROLEPLAY, FUN_FACTS) + English EF01 -> single 1080x1920 thumbnail.png
+            fake_comfy = MagicMock()
+
+            def _write_fake_comfy_img(*, dest_path, **_kwargs):
+                Image.new("RGB", (576, 1024), "#FFF4E5").save(dest_path)
+                return Path(dest_path)
+
+            fake_comfy.generate_image.side_effect = _write_fake_comfy_img
+            for sid, lang, vtype, expr, title in (
+                ("EF01", "english", "fun_facts", "Silent Letters", "Silent K in Knight"),
+                ("SE01", "spanish", "expression", "Tomar el pelo", "El secreto de Tomar el pelo"),
+                ("SG01", "spanish", "game", "Costar un ojo de la cara", "Desafío Español: ¿Qué Significa?"),
+                ("SR01", "spanish", "roleplay", "Tomar el pelo", "En el Restaurante"),
+                ("SF01", "spanish", "fun_facts", "El origen de la Ñ", "Curiosidad del Español: La Ñ"),
             ):
-                with self.subTest(script_id=sid, video_type=vtype):
-                    es_state = {
+                with self.subTest(modern_id=sid, lang=lang, video_type=vtype):
+                    m_state = {
                         "id": sid,
                         "content_metadata": {
-                            "language": "spanish",
+                            "language": lang,
                             "video_type": vtype,
+                            "target_expression": expr,
                             "script": {"title": title},
                         },
                         "status": {},
                         "assets": {},
                     }
-                    with patch(
-                        "video_creation._F_thumbnail_image_generation.service.get_script_output_dir",
-                        side_effect=lambda s, lang, _b, video_type=None: out_base / lang / (video_type or "default") / f"script_{s}",
+                    with (
+                        patch("core.llama_manager.ensure_llama_running", return_value=False),
+                        patch(
+                            "video_creation._F_thumbnail_image_generation.service.get_script_output_dir",
+                            side_effect=lambda s, l, _b, video_type=None: out_base / l / (video_type or "default") / f"script_{s}",
+                        ),
                     ):
-                        ok_es = generate_thumbnail_for_script(
-                            es_state, state_mgr=mock_sm, base_dir=out_base, input_images_dir=THUMBNAIL_MODELS_DIR
+                        ok_m = generate_thumbnail_for_script(
+                            m_state,
+                            state_mgr=mock_sm,
+                            base_dir=out_base,
+                            comfy_client=fake_comfy,
                         )
-                    self.assertTrue(ok_es)
-                    variants = es_state["assets"]["thumbnail_variants"]
-                    self.assertEqual(sorted(variants.keys()), ["latam", "spain"])
-                    latam_p = Path(variants["latam"])
-                    spain_p = Path(variants["spain"])
-                    self.assertEqual(latam_p.name, "thumbnail_latam.png")
-                    self.assertEqual(spain_p.name, "thumbnail_spain.png")
-                    self.assertTrue(latam_p.is_file() and spain_p.is_file())
-                    self.assertEqual(es_state["assets"]["thumbnail_path"], str(latam_p))
-                    self.assertNotEqual(latam_p.read_bytes(), spain_p.read_bytes())
-                    with Image.open(latam_p) as il, Image.open(spain_p) as isp:
-                        self.assertEqual(il.size, (576, 1024))
-                        self.assertEqual(isp.size, (576, 1024))
+                    self.assertTrue(ok_m)
+                    m_thumb = Path(m_state["assets"]["thumbnail_path"])
+                    self.assertEqual(m_thumb.name, "thumbnail.png")
+                    self.assertNotIn("thumbnail_variants", m_state["assets"])
+                    with Image.open(m_thumb) as im_m:
+                        self.assertEqual(im_m.size, (1080, 1920))
 
     def test_category_text_stays_strictly_inside_panel_bounds_preserving_artwork(self):
         # pyrefly: ignore[missing-import]

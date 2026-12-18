@@ -39,23 +39,36 @@ def normalize_spoken_dialogue(text: str) -> str:
     return text
 
 def clean_text_and_extract_emotions(text: str) -> Tuple[str, Optional[str]]:
-    """Strips parentheticals, double asterisks, normalizes conversational speech, and collapses whitespace.
+    """Strips short stage-direction parentheticals into emotion labels while keeping longer spoken asides inline.
     Returns (cleaned_text, extracted_emotion).
     """
     emotions = []
+
     def replace_parenthetical(match):
-        emotions.append(match.group(1).strip())
-        return ""
-    
-    # Extract parentheticals
-    cleaned = re.sub(r"\(([^)]+)\)", replace_parenthetical, text)
-    
+        lead_ws = match.group(1)
+        content = match.group(2).strip()
+        trail_dot = match.group(3) or ""
+        word_count = len(content.split())
+        has_sent_punct = bool(re.search(r'[.!?;"“”]', content))
+        if word_count <= 4 and not has_sent_punct:
+            if content:
+                emotions.append(content)
+            return f"{lead_ws}{trail_dot}"
+
+        aside = f", {content}" if match.start() > 0 else content
+        if trail_dot and content.endswith(("!", "?", ".")):
+            trail_dot = ""
+        return f"{aside}{trail_dot}"
+
+    # Extract short acting directions; keep spoken asides inline without parentheses
+    cleaned = re.sub(r"([ \t]*)\(([^)]+)\)(\.)?", replace_parenthetical, text)
+
     # Strip double asterisks
     cleaned = cleaned.replace("**", "")
-    
+
     # Normalize dialogue for natural spoken delivery
     cleaned = normalize_spoken_dialogue(cleaned)
-    
+
     emotion_str = ", ".join(emotions) if emotions else None
     return cleaned, emotion_str
 

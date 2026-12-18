@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { Play, Square, RotateCw, Cpu, Sparkles, ChevronDown } from 'lucide-react'
 import type { SystemStatus } from '../types'
 import { controlService } from '../api'
+import { isDemoModeBlockedError } from '../demo/config'
 
 interface SystemCardProps {
   system: SystemStatus | null
@@ -38,6 +39,7 @@ export const SystemCard: React.FC<SystemCardProps> = ({ system, onRefresh }) => 
       await controlService(service, action)
       setTimeout(onRefresh, 900)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       alert(`Service action failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBusyService(null)

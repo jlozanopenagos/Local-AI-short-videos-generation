@@ -530,11 +530,47 @@ class ScriptUpdateRequest(BaseModel):
     chalkboard_exercise: Optional[str] = None
     chalkboard_title: Optional[str] = None
     thumbnail_title: Optional[str] = None
+    thumbnail_prompt: Optional[str] = None
     target_expression: Optional[str] = None
     general_prompt: Optional[str] = None
     character_anchors: Optional[Dict[str, Any]] = None
     image_prompts: Optional[Dict[str, str]] = None
     game_archetype: Optional[str] = None
+
+
+def _resolve_display_thumbnail_title(state_data: Dict[str, Any], video_type: str) -> str:
+    """Resolves the display/editor thumbnail headline matching category-specific rendering rules."""
+    from video_creation._F_thumbnail_image_generation.core.editorial_brief import (
+        extract_expression_thumbnail_headline,
+    )
+    from video_creation._F_thumbnail_image_generation.core.fun_facts_discovery_brief import (
+        extract_fun_facts_thumbnail_headline,
+    )
+    from video_creation._F_thumbnail_image_generation.core.game_challenge_brief import (
+        extract_game_thumbnail_headline,
+    )
+    from video_creation._F_thumbnail_image_generation.core.roleplay_cinematic_brief import (
+        extract_roleplay_thumbnail_headline,
+    )
+    from video_creation._F_thumbnail_image_generation.core.thumbnail_renderer import (
+        extract_thumbnail_title,
+    )
+    from video_creation._F_thumbnail_image_generation.service import (
+        is_editorial_expression_category,
+        is_fun_facts_discovery_category,
+        is_game_challenge_category,
+        is_roleplay_cinematic_category,
+    )
+
+    if is_editorial_expression_category(video_type):
+        return extract_expression_thumbnail_headline(state_data)
+    if is_game_challenge_category(video_type):
+        return extract_game_thumbnail_headline(state_data)
+    if is_roleplay_cinematic_category(video_type):
+        return extract_roleplay_thumbnail_headline(state_data)
+    if is_fun_facts_discovery_category(video_type):
+        return extract_fun_facts_thumbnail_headline(state_data)
+    return extract_thumbnail_title(state_data)
 
 
 @router.get("/{script_id}")
@@ -547,6 +583,13 @@ def get_script(script_id: str) -> Dict[str, Any]:
 
     state_data = sm.get_script_state(canonical_id)
     summary = _build_script_summary(state_data, force_disk_images=True) or {}
+
+    from video_creation._G_video_assembly.service import resolve_assembly_prerequisites
+
+    voice_ready, images_ready, _, _ = resolve_assembly_prerequisites(
+        state_data, base_dir=_catalog.get().base_dir
+    )
+    summary["assembly_prerequisites"] = {"voice": voice_ready, "images": images_ready}
 
     meta = state_data.get("content_metadata") or {}
     p_params = state_data.get("prompt_params") or {}
@@ -601,8 +644,10 @@ def get_script(script_id: str) -> Dict[str, Any]:
         "label": raw_meta.get("LABEL") or "",
     }
 
-    from video_creation._F_thumbnail_image_generation.core.thumbnail_renderer import extract_thumbnail_title
-    thumbnail_title = extract_thumbnail_title(state_data)
+    from video_creation._F_thumbnail_image_generation.service import resolve_thumbnail_prompt_info
+
+    thumbnail_title = _resolve_display_thumbnail_title(state_data, summary.get("video_type", ""))
+    thumb_prompt_info = resolve_thumbnail_prompt_info(state_data, summary.get("video_type", ""))
 
     return {
         **state_data,
@@ -611,6 +656,7 @@ def get_script(script_id: str) -> Dict[str, Any]:
         "chalkboard_exercise": chalkboard_exercise,
         "chalkboard_title": chalkboard_title,
         "thumbnail_title": thumbnail_title,
+        **thumb_prompt_info,
         "target_expression": target_expression,
         "game_archetype": game_archetype,
         "story_scenario": p_params.get("ROLEPLAY_SCENARIO") or meta.get("story_scenario") or "",
@@ -689,6 +735,13 @@ def update_script(script_id: str, payload: ScriptUpdateRequest) -> Dict[str, Any
         else:
             state_data["content_metadata"].pop("thumbnail_title", None)
 
+    if payload.thumbnail_prompt is not None:
+        cleaned_thumb_prompt = payload.thumbnail_prompt.strip()
+        if cleaned_thumb_prompt:
+            state_data["content_metadata"]["thumbnail_prompt"] = cleaned_thumb_prompt
+        else:
+            state_data["content_metadata"].pop("thumbnail_prompt", None)
+
     if payload.game_archetype is not None:
         state_data["content_metadata"]["game_archetype"] = payload.game_archetype
         state_data["prompt_params"]["game_archetype"] = payload.game_archetype
@@ -714,6 +767,14 @@ def update_script(script_id: str, payload: ScriptUpdateRequest) -> Dict[str, Any
             state_data["content_metadata"]["anchor_environment"] = new_gp
             state_data["status"]["image_generation"] = "pending"
             state_data["assets"]["image_prompts"] = {}
+            for _stale_k in (
+                "anchor_world_id",
+                "anchor_world_title",
+                "thumbnail_roleplay_brief",
+                "thumbnail_editorial_brief",
+                "thumbnail_fun_facts_brief",
+            ):
+                state_data["assets"].pop(_stale_k, None)
             if payload.character_anchors is None:
                 state_data["assets"].pop("character_anchors", None)
                 if isinstance(state_data.get("content_metadata"), dict):
@@ -940,9 +1001,6 @@ def render_chalkboard_endpoint(script_id: str, payload: Optional[RenderChalkboar
     content_meta = state_data.setdefault("content_metadata", {})
     if payload and payload.chalkboard_exercise is not None:
         content_meta["chalkboard_exercise"] = payload.chalkboard_exercise
-        script_dict = content_meta.get("script")
-        if isinstance(script_dict, dict) and "challenge" in script_dict:
-            script_dict["challenge"] = payload.chalkboard_exercise
 
     exercise_text = (
         content_meta.get("chalkboard_exercise")
@@ -998,16 +1056,22 @@ def render_chalkboard_endpoint(script_id: str, payload: Optional[RenderChalkboar
 
 class RenderThumbnailRequest(BaseModel):
     thumbnail_title: Optional[str] = None
+    thumbnail_prompt: Optional[str] = None
+    async_job: bool = False
 
 
 @router.post("/{script_id}/render-thumbnail")
 def render_thumbnail_endpoint(
     script_id: str,
+    request: Request,
     payload: Optional[RenderThumbnailRequest] = None,
 ) -> Dict[str, Any]:
-    """Updates thumbnail text content (if provided) and immediately re-renders the thumbnail image(s)."""
-    from video_creation._F_thumbnail_image_generation.core.thumbnail_renderer import extract_thumbnail_title
-    from video_creation._F_thumbnail_image_generation.service import generate_thumbnail_for_script
+    """Updates thumbnail text/prompt content (if provided) and renders or enqueues thumbnail regeneration."""
+    from config import resolve_script_video_type
+    from video_creation._F_thumbnail_image_generation.service import (
+        generate_thumbnail_for_script,
+        resolve_thumbnail_prompt_info,
+    )
 
     sm = _get_state_manager()
     canonical_id = script_id.strip().upper()
@@ -1023,6 +1087,42 @@ def render_thumbnail_endpoint(
             content_meta["thumbnail_title"] = cleaned
         else:
             content_meta.pop("thumbnail_title", None)
+
+    if payload and payload.thumbnail_prompt is not None:
+        cleaned_prompt = payload.thumbnail_prompt.strip()
+        if cleaned_prompt:
+            content_meta["thumbnail_prompt"] = cleaned_prompt
+        else:
+            content_meta.pop("thumbnail_prompt", None)
+
+    vtype = resolve_script_video_type(state_data)
+    if payload and payload.async_job:
+        from webui.jobs.models import JobCreateRequest, JobStage
+
+        state_data.setdefault("status", {})["thumbnail_generation"] = "pending"
+        sm.save_script_state(canonical_id, state_data)
+        _update_cached_script(canonical_id, state_data)
+
+        job = request.app.state.job_manager.enqueue_job(
+            JobCreateRequest(
+                stage=JobStage.THUMBNAILS,
+                script_ids=[canonical_id],
+                options={"force": True},
+            )
+        )
+        assets = state_data.get("assets") or {}
+        resolved_title = _resolve_display_thumbnail_title(state_data, vtype)
+        prompt_info = resolve_thumbnail_prompt_info(state_data, vtype)
+        return {
+            "status": "queued",
+            "job_id": job.job_id,
+            "message": f"Thumbnail regeneration queued in Job Manager (#{job.job_id}). Track live in the Queue tab.",
+            "thumbnail_title": resolved_title,
+            **prompt_info,
+            "thumbnail_path": assets.get("thumbnail_path"),
+            "thumbnail_variants": assets.get("thumbnail_variants") or {},
+            "script": get_script(canonical_id),
+        }
 
     try:
         ok = generate_thumbnail_for_script(
@@ -1040,10 +1140,13 @@ def render_thumbnail_endpoint(
 
     _update_cached_script(canonical_id, state_data)
     assets = state_data.get("assets") or {}
+    resolved_title = _resolve_display_thumbnail_title(state_data, vtype)
+    prompt_info = resolve_thumbnail_prompt_info(state_data, vtype)
     return {
         "status": "success",
         "message": f"Thumbnail rendered successfully for {canonical_id}",
-        "thumbnail_title": extract_thumbnail_title(state_data),
+        "thumbnail_title": resolved_title,
+        **prompt_info,
         "thumbnail_path": assets.get("thumbnail_path"),
         "thumbnail_variants": assets.get("thumbnail_variants") or {},
         "script": get_script(canonical_id),
@@ -1098,6 +1201,11 @@ def validate_script_ids(payload: ValidateIdsRequest) -> Dict[str, Any]:
             has_thumb = bool(thumb_path and thumb_path.exists())
             can_upload = has_vid and has_thumb
 
+            from video_creation._G_video_assembly.service import resolve_assembly_prerequisites
+            voice_ready, images_ready, _, _ = resolve_assembly_prerequisites(
+                state, base_dir=_catalog.get().base_dir
+            )
+
             results.append({
                 "id": sid,
                 "exists": True,
@@ -1114,6 +1222,7 @@ def validate_script_ids(payload: ValidateIdsRequest) -> Dict[str, Any]:
                 "has_video": has_vid,
                 "has_thumbnail": has_thumb,
                 "can_upload_drive": can_upload,
+                "assembly_prerequisites": {"voice": voice_ready, "images": images_ready},
                 "drive_uploaded": status.get("drive_upload") == "done",
             })
             valid_count += 1
@@ -1135,6 +1244,132 @@ def validate_script_ids(payload: ValidateIdsRequest) -> Dict[str, Any]:
         "items": results,
         "valid_count": valid_count,
         "invalid_count": invalid_count,
+        "total": len(results),
+    }
+
+
+@router.post("/visual-assets")
+def get_batch_visual_assets(payload: ValidateIdsRequest) -> Dict[str, Any]:
+    """Returns thumbnail and ordered scene-image file metadata for a batch of script IDs."""
+    from connectivity.drive_sync.sync_service import resolve_script_assets
+
+    sm = _get_state_manager()
+    base_dir = _catalog.get().base_dir
+    seen = set()
+    cleaned_ids: List[str] = []
+    for raw in payload.script_ids:
+        cid = raw.strip().upper().replace("SCRIPT_", "").replace(".JSON", "")
+        if cid and cid not in seen:
+            seen.add(cid)
+            cleaned_ids.append(cid)
+
+    results: List[Dict[str, Any]] = []
+    for sid in cleaned_ids:
+        if not sm.script_exists(sid):
+            results.append({
+                "id": sid,
+                "exists": False,
+                "language": None,
+                "type": None,
+                "thumbnail_path": None,
+                "thumbnail_mtime": None,
+                "scenes": [],
+            })
+            continue
+
+        state = sm.get_script_state(sid)
+        prompt_params = state.get("prompt_params") or {}
+        content_meta = state.get("content_metadata") or {}
+        assets = state.get("assets") or {}
+
+        lang = (
+            prompt_params.get("TARGET_LANGUAGE")
+            or content_meta.get("language")
+            or "Unknown"
+        )
+        vtype = (
+            prompt_params.get("VIDEO_TYPE")
+            or content_meta.get("video_type")
+            or "Unknown"
+        )
+
+        # Resolve thumbnail path + mtime
+        _, resolved_thumb = resolve_script_assets(state, base_dir=base_dir)
+        thumb_path_str: Optional[str] = None
+        thumb_mtime: Optional[float] = None
+        cand_thumb: Optional[Path] = resolved_thumb if (resolved_thumb and resolved_thumb.is_file()) else None
+        if cand_thumb is None and assets.get("thumbnail_path"):
+            raw_tp = Path(str(assets["thumbnail_path"]))
+            if raw_tp.is_file():
+                cand_thumb = raw_tp
+        if cand_thumb is not None:
+            thumb_path_str = str(cand_thumb)
+            try:
+                thumb_mtime = cand_thumb.stat().st_mtime
+            except OSError:
+                thumb_mtime = None
+
+        # Collect scene images on disk cleanly, falling back to cached assets.images
+        img_list: List[str] = []
+        image_dir_str = assets.get("image_dir")
+        if image_dir_str:
+            p = Path(str(image_dir_str))
+            if p.exists() and p.is_dir():
+                exts = {".png", ".jpg", ".jpeg", ".webp"}
+                img_list = sorted(
+                    str(f) for f in p.iterdir()
+                    if f.is_file() and f.suffix.lower() in exts
+                )
+        if not img_list and isinstance(assets.get("images"), list):
+            img_list = [str(f) for f in assets["images"] if f and Path(str(f)).is_file()]
+
+        extracted = _extract_scenes_from_state(state, img_list)
+        scenes: List[Dict[str, Any]] = []
+        for sc in extracted:
+            img_file = sc.get("image_file")
+            mtime_val: Optional[float] = None
+            resolved_img: Optional[str] = None
+            if img_file:
+                img_p = Path(str(img_file))
+                if img_p.is_file():
+                    resolved_img = str(img_p)
+                    try:
+                        mtime_val = img_p.stat().st_mtime
+                    except OSError:
+                        mtime_val = None
+            scenes.append({
+                "scene_type": sc.get("scene_type") or "scene",
+                "label": sc.get("label") or sc.get("scene_type") or "Scene",
+                "image_file": resolved_img,
+                "mtime": mtime_val,
+            })
+
+        if not scenes and img_list:
+            for f in img_list:
+                fp = Path(f)
+                try:
+                    mtime_val = fp.stat().st_mtime
+                except OSError:
+                    mtime_val = None
+                scenes.append({
+                    "scene_type": fp.stem,
+                    "label": fp.stem.replace("_", " ").capitalize(),
+                    "image_file": str(fp),
+                    "mtime": mtime_val,
+                })
+
+        results.append({
+            "id": sid,
+            "exists": True,
+            "language": _normalize_language(lang),
+            "type": str(vtype).lower(),
+            "thumbnail_path": thumb_path_str,
+            "thumbnail_mtime": thumb_mtime,
+            "scenes": scenes,
+        })
+
+    return {
+        "items": results,
         "total": len(results),
     }
 
@@ -1325,15 +1560,40 @@ def redo_all_images_endpoint(
     content_meta = state_data.setdefault("content_metadata", {})
     status = state_data.setdefault("status", {})
 
-    # 1. If general prompt was provided, persist it; always reset scene prompts & downstream image/video status
-    if payload and payload.general_prompt is not None and payload.general_prompt.strip():
+    # 1. Handle general prompt update or explicit reset; always reset scene prompts & downstream status
+    preserve_gp = True
+    if payload and payload.general_prompt is not None:
         new_gp = payload.general_prompt.strip()
         prev_gp = str(assets.get("general_prompt") or "").strip()
-        assets["general_prompt"] = new_gp
-        content_meta["anchor_environment"] = new_gp
-        if new_gp != prev_gp:
+        if new_gp:
+            assets["general_prompt"] = new_gp
+            content_meta["anchor_environment"] = new_gp
+            if new_gp != prev_gp:
+                assets.pop("character_anchors", None)
+                content_meta.pop("character_anchors", None)
+                for _stale_k in (
+                    "anchor_world_id",
+                    "anchor_world_title",
+                    "thumbnail_roleplay_brief",
+                    "thumbnail_editorial_brief",
+                    "thumbnail_fun_facts_brief",
+                ):
+                    assets.pop(_stale_k, None)
+        else:
+            # Explicit clear/reset: wipe cached anchors & brief so Llama generates a brand-new general_prompt
+            assets["general_prompt"] = ""
+            content_meta["anchor_environment"] = ""
             assets.pop("character_anchors", None)
             content_meta.pop("character_anchors", None)
+            for _stale_k in (
+                "anchor_world_id",
+                "anchor_world_title",
+                "thumbnail_roleplay_brief",
+                "thumbnail_editorial_brief",
+                "thumbnail_fun_facts_brief",
+            ):
+                assets.pop(_stale_k, None)
+            preserve_gp = False
 
     assets["image_prompts"] = {}
     status["image_generation"] = "pending"
@@ -1366,7 +1626,7 @@ def redo_all_images_endpoint(
         options={
             "force": True,
             "regenerate_prompts": True,
-            "preserve_general_prompt": True,
+            "preserve_general_prompt": preserve_gp,
             "seed": seed,
         }
     ))

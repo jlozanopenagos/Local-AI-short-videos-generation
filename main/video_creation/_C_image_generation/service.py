@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import shutil
 from pathlib import Path
 from typing import Any, Optional
@@ -350,6 +351,7 @@ def process_script(
         or ""
     )
 
+    effective_seed = seed if (isinstance(seed, int) and seed > 0) else random.randint(1, 10**15)
     success = True
     comfy_tasks = []
 
@@ -445,7 +447,7 @@ def process_script(
             "prompt_text": visual_prompt,
             "filename_prefix": filename_prefix,
             "dest_path": dest_path,
-            "seed": seed,
+            "seed": effective_seed,
             "steps": IMAGE_DEFAULT_STEPS,
             "width": IMAGE_DEFAULT_WIDTH,
             "height": IMAGE_DEFAULT_HEIGHT,

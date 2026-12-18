@@ -4,6 +4,12 @@ Shorts Studio produces vertical language-learning videos in English, French, Spa
 
 This repository contains the production studio. The separate `GoogleSheet_UI_auditor` project handles editorial review and release planning in Google Sheets. `ComfyUI_windows_portable` supplies the rendering and speech runtime. The studio also has a Gemini tool for reviewing image prompts.
 
+## Live Interactive Portfolio Demo (GitHub Pages)
+
+- **Explore online:** [LingoVerse Shorts Studio — Interactive Portfolio Demo](https://jlozanopenagos.github.io/Local-AI-short-videos-generation/)
+- **Scope:** Read-only showcase loaded from a lightweight 16-script snapshot (`EN`, `FR`, `IT`, `ES` across `EXPRESSION`, `GAME`, `ROLEPLAY`, and `FUN_FACTS`) with real scripts, camera-anchored prompts, latest thumbnails, scene illustrations, GPU VRAM handoff logs, and 4 playable vertical Shorts.
+- **Generating new assets:** All AI generation, ComfyUI GPU rendering, TTS synthesis, FFmpeg assembly, and Drive/Sheets syncing run **locally on your workstation** — follow **Start the studio** below to run the full pipeline locally.
+
 ## Start the studio
 
 Run these commands from the repository root in PowerShell. For a new setup, configure the local llama.cpp and ComfyUI services, their model and voice assets, and FFmpeg and FFprobe. Configure Sheets, Drive, and Gemini for the features you use.

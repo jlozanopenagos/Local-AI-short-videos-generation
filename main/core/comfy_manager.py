@@ -45,6 +45,12 @@ except ImportError:
     else:
         COMFY_DIR = (BASE_DIR.parents[1] / "ComfyUI_windows_portable").resolve()
 
+try:
+    from config.health import disable_process_power_throttling
+except Exception:
+    def disable_process_power_throttling(pid: Optional[int] = None) -> bool:
+        return False
+
 
 class ComfyManager:
     """Manages the headless lifecycle of a local ComfyUI installation."""
@@ -173,7 +179,7 @@ class ComfyManager:
                 pass
         return None
 
-    def is_reachable(self, timeout: float = 2.0) -> bool:
+    def is_reachable(self, timeout: float = 4.0) -> bool:
         """Checks if ComfyUI HTTP server is reachable and responding."""
         endpoint = f"{self.api_url}/system_stats"
         try:
@@ -188,7 +194,7 @@ class ComfyManager:
         Returns (is_active, pid).
         """
         pid = self._read_pid()
-        reachable = self.is_reachable(timeout=1.5)
+        reachable = self.is_reachable(timeout=4.0)
 
         current_pid = os.getpid()
         parent_pid = os.getppid() if hasattr(os, "getppid") else -1
@@ -255,7 +261,9 @@ class ComfyManager:
         """
         running, existing_pid = self.is_running()
         if running:
-            if not wait or self.is_reachable(timeout=1.5):
+            if existing_pid:
+                disable_process_power_throttling(existing_pid)
+            if not wait or self.is_reachable(timeout=4.0):
                 print(f"[ComfyUI] Already running (PID: {existing_pid or 'active on port'}, URL: {self.api_url})")
                 return True
             print(f"[ComfyUI] Process (PID: {existing_pid}) is currently booting. Waiting for readiness...")
@@ -331,6 +339,7 @@ class ComfyManager:
                     close_fds=False if os.name == "nt" else True,
                 )
             self._write_pid(proc.pid)
+            disable_process_power_throttling(proc.pid)
             print(f"[ComfyUI] Spawning headless process (PID: {proc.pid}). Logs: {self.log_file}")
         except Exception as e:
             print(f"[ComfyUI Error] Failed to launch ComfyUI process: {e}", file=sys.stderr)
@@ -443,14 +452,14 @@ class ComfyManager:
             return status
 
         try:
-            resp = self._http_get(f"{self.api_url}/system_stats", timeout=2.5)
+            resp = self._http_get(f"{self.api_url}/system_stats", timeout=4.0)
             if resp.status_code == 200:
                 status["system_stats"] = resp.json()
         except Exception:
             pass
 
         try:
-            resp_q = self._http_get(f"{self.api_url}/queue", timeout=2.5)
+            resp_q = self._http_get(f"{self.api_url}/queue", timeout=4.0)
             if resp_q.status_code == 200:
                 q_data = resp_q.json()
                 status["queue_stats"] = {

@@ -36,6 +36,7 @@ from webui.jobs.adapters.images import ImagesAdapter
 from webui.jobs.adapters.assembly import AssemblyAdapter
 from webui.jobs.adapters.chalkboard import ChalkboardAdapter
 from webui.jobs.adapters.drive import DriveAdapter
+from webui.jobs.adapters.exercise_json import ExerciseJsonAdapter
 
 logger = logging.getLogger("webui.jobs")
 
@@ -143,6 +144,7 @@ class JobManager:
             JobStage.ASSEMBLY: AssemblyAdapter(base_dir),
             JobStage.CHALKBOARD: ChalkboardAdapter(base_dir),
             JobStage.DRIVE_UPLOAD: DriveAdapter(base_dir),
+            JobStage.EXERCISE_JSON: ExerciseJsonAdapter(base_dir),
         }
 
         # Start background worker daemon
