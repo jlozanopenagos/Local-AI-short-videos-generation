@@ -23,6 +23,7 @@ import {
 import type { ScriptDetail, JobStage, VoiceProvider, ElevenLabsModelId, ElevenLabsStatus } from '../types'
 import {
   fetchScriptDetail,
+  fetchJob,
   getMediaUrl,
   createJob,
   generateScript,
@@ -40,6 +41,7 @@ import {
   uploadScriptToDrive,
   type DriveUploadScope
 } from '../api'
+import { isDemoModeBlockedError } from '../demo/config'
 
 interface ScriptDetailModalProps {
   scriptId: string
@@ -116,8 +118,25 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
 
   // Thumbnail editing & re-rendering state
   const [editThumbnailTitle, setEditThumbnailTitle] = useState('')
+  const [editThumbnailPrompt, setEditThumbnailPrompt] = useState('')
+  const [savingThumbnailTitle, setSavingThumbnailTitle] = useState(false)
+  const [savingThumbnailPrompt, setSavingThumbnailPrompt] = useState(false)
   const [renderingThumbnail, setRenderingThumbnail] = useState(false)
-  const [thumbnailRenderStatus, setThumbnailRenderStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+  const [thumbnailRenderStatus, setThumbnailRenderStatus] = useState<{
+    type: 'success' | 'error'
+    message: string
+    jobId?: string
+  } | null>(null)
+  const thumbPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (thumbPollRef.current) {
+        clearInterval(thumbPollRef.current)
+        thumbPollRef.current = null
+      }
+    }
+  }, [])
 
   // Scene image re-rendering state
   const [redoingSceneType, setRedoingSceneType] = useState<string | null>(null)
@@ -144,6 +163,19 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
     detail?.video_type?.toUpperCase() === 'GAME' ||
     (detail?.id ? detail.id.length >= 2 && detail.id.charAt(1).toUpperCase() === 'G' : false)
 
+  const isExpressionScript =
+    detail?.video_type?.toUpperCase() === 'EXPRESSION' ||
+    (detail?.id ? detail.id.length >= 2 && detail.id.charAt(1).toUpperCase() === 'E' : false)
+
+  const isRoleplayScript =
+    detail?.video_type?.toUpperCase() === 'ROLEPLAY' ||
+    (detail?.id ? detail.id.length >= 2 && detail.id.charAt(1).toUpperCase() === 'R' : false)
+
+  const isFunFactsScript =
+    detail?.video_type?.toUpperCase() === 'FUN_FACTS' ||
+    detail?.video_type?.toUpperCase() === 'FUN_FACT' ||
+    (detail?.id ? detail.id.length >= 2 && detail.id.charAt(1).toUpperCase() === 'F' : false)
+
   const populateEditorState = (data: ScriptDetail) => {
     // 1. General & Scene prompts
     setEditGeneralPrompt(data.general_prompt || '')
@@ -156,10 +188,14 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
     setEditScenePrompts(scenePromptMap)
 
     // 2. Chalkboard, Thumbnail & Game Archetype
+    const isExpr =
+      data.video_type?.toUpperCase() === 'EXPRESSION' ||
+      (data.id ? data.id.length >= 2 && data.id.charAt(1).toUpperCase() === 'E' : false)
     const titleVal = data.chalkboard_title || data.target_expression || data.title || ''
     setChalkboardTitle(titleVal)
     setChalkboardExercise(data.chalkboard_exercise || '')
-    setEditThumbnailTitle(data.thumbnail_title || titleVal)
+    setEditThumbnailTitle(data.thumbnail_title || (isExpr ? data.target_expression || '' : titleVal))
+    setEditThumbnailPrompt(data.thumbnail_prompt || '')
     setEditGameArchetype(data.game_archetype || 'FILL_IN_THE_BLANK_SPEEDRUN')
 
     // 3. Script structure
@@ -232,6 +268,10 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
       const st = await fetchElevenLabsStatus(true)
       setElevenLabsStatus(st)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) {
+        setShowElevenLabsKeyModal(false)
+        return
+      }
       alert(err instanceof Error ? err.message : String(err))
     } finally {
       setSavingElevenLabsKey(false)
@@ -267,6 +307,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
       onJobStarted(job.job_id)
       onClose()
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setJobError(`Could not queue ${stage}: ${err instanceof Error ? err.message : String(err)}. Try again.`)
     } finally {
       setTriggeringStage(null)
@@ -315,11 +356,12 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
         }
       }, 1500)
     } catch (err) {
+      setGeneratingScript(false)
+      if (isDemoModeBlockedError(err)) return
       setSaveStatus({
         type: 'error',
         message: `Script generation failed: ${err instanceof Error ? err.message : String(err)}`,
       })
-      setGeneratingScript(false)
     }
   }
 
@@ -362,6 +404,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
         setGeneralPromptStatus(null)
       }, 10000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       const msg = err instanceof Error ? err.message : String(err)
       if (msg.includes('GEMINI_API_KEY is not configured')) {
         setShowGeminiKeyModal(true)
@@ -384,6 +427,10 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
       setShowGeminiKeyModal(false)
       await executeAudit(geminiKeyInput.trim())
     } catch (err) {
+      if (isDemoModeBlockedError(err)) {
+        setShowGeminiKeyModal(false)
+        return
+      }
       alert(err instanceof Error ? err.message : String(err))
     } finally {
       setSavingGeminiKey(false)
@@ -419,6 +466,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
         setGeneralPromptStatus(null)
       }, 7000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setGeneralPromptStatus({
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
@@ -456,6 +504,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
       })
       setTimeout(() => setSceneImageStatus(null), 5000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setSceneImageStatus({
         scene: sceneType,
         type: 'error',
@@ -516,6 +565,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
         setSaveStatus(null)
       }, 4000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setSaveStatus({
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
@@ -548,6 +598,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
         setChalkboardRenderStatus(null)
       }, 5000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setChalkboardRenderStatus({
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
@@ -590,6 +641,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
         setSceneImageStatus(null)
       }, 8000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setSceneImageStatus({
         scene: sceneType,
         type: 'error',
@@ -625,6 +677,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
         setGeneralPromptStatus(null)
       }, 9000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setGeneralPromptStatus({
         type: 'error',
         message: `failed to queue full image redo: ${err instanceof Error ? err.message : String(err)}`,
@@ -634,35 +687,191 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
     }
   }
 
-  const handleRenderThumbnail = async () => {
+  const handleSaveThumbnailTitle = async () => {
     if (!detail) return
-    setRenderingThumbnail(true)
+    setSavingThumbnailTitle(true)
     setThumbnailRenderStatus(null)
     try {
-      const res = await renderThumbnail(detail.id, editThumbnailTitle)
-      if (res.script) {
-        setDetail(res.script)
-        populateEditorState(res.script)
-      } else {
-        const reloaded = await fetchScriptDetail(detail.id)
-        setDetail(reloaded)
-        populateEditorState(reloaded)
-      }
-      setImgCacheBuster(Date.now())
+      const updated = await updateScript(detail.id, {
+        thumbnail_title: editThumbnailTitle,
+      })
+      setDetail(updated)
+      populateEditorState(updated)
       setThumbnailRenderStatus({
         type: 'success',
-        message: `✓ Thumbnail re-rendered with text: "${res.thumbnail_title}"`,
+        message: editThumbnailTitle.trim()
+          ? `✓ Thumbnail title saved: "${updated.thumbnail_title || editThumbnailTitle.trim()}"`
+          : '✓ Custom thumbnail title cleared (reverted to default expression/title).',
       })
       setTimeout(() => {
         setThumbnailRenderStatus(null)
-      }, 6000)
+      }, 5000)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setThumbnailRenderStatus({
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
       })
     } finally {
+      setSavingThumbnailTitle(false)
+    }
+  }
+
+  const handleSaveThumbnailPrompt = async () => {
+    if (!detail) return
+    setSavingThumbnailPrompt(true)
+    setThumbnailRenderStatus(null)
+    try {
+      const updated = await updateScript(detail.id, {
+        thumbnail_prompt: editThumbnailPrompt,
+      })
+      setDetail(updated)
+      populateEditorState(updated)
+      setThumbnailRenderStatus({
+        type: 'success',
+        message: editThumbnailPrompt.trim()
+          ? '✓ Custom thumbnail image prompt saved to script JSON (will be used on next render).'
+          : '✓ Custom thumbnail prompt cleared (reverted to automatic AI Art Director prompt).',
+      })
+      setTimeout(() => {
+        setThumbnailRenderStatus(null)
+      }, 5000)
+    } catch (err) {
+      if (isDemoModeBlockedError(err)) return
+      setThumbnailRenderStatus({
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setSavingThumbnailPrompt(false)
+    }
+  }
+
+  const handleClearCustomThumbnailPrompt = async () => {
+    if (!detail) return
+    setSavingThumbnailPrompt(true)
+    setThumbnailRenderStatus(null)
+    try {
+      const updated = await updateScript(detail.id, {
+        thumbnail_prompt: '',
+      })
+      setDetail(updated)
+      populateEditorState(updated)
+      setThumbnailRenderStatus({
+        type: 'success',
+        message: '✓ Reverted to automatic AI Art Director thumbnail prompt.',
+      })
+      setTimeout(() => {
+        setThumbnailRenderStatus(null)
+      }, 5000)
+    } catch (err) {
+      if (isDemoModeBlockedError(err)) return
+      setThumbnailRenderStatus({
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setSavingThumbnailPrompt(false)
+    }
+  }
+
+  const handleRenderThumbnail = async () => {
+    if (!detail) return
+    if (thumbPollRef.current) {
+      clearInterval(thumbPollRef.current)
+      thumbPollRef.current = null
+    }
+    setRenderingThumbnail(true)
+    setThumbnailRenderStatus(null)
+    try {
+      const promptDirty = editThumbnailPrompt.trim() !== (detail.thumbnail_prompt || '').trim()
+      const promptToSend = promptDirty || detail.has_custom_thumbnail_prompt ? editThumbnailPrompt : undefined
+      const res = await renderThumbnail(detail.id, editThumbnailTitle, promptToSend, true)
+      if (res.script) {
+        setDetail(res.script)
+        populateEditorState(res.script)
+      }
+
+      if (res.job_id) {
+        const queuedJobId = res.job_id
+        onJobStarted(queuedJobId)
+        setThumbnailRenderStatus({
+          type: 'success',
+          message: `⏳ Thumbnail job #${queuedJobId} queued! Watch live progress in Queue tab or wait here for auto-refresh.`,
+          jobId: queuedJobId,
+        })
+
+        let attempts = 0
+        thumbPollRef.current = setInterval(async () => {
+          attempts++
+          try {
+            const job = await fetchJob(queuedJobId)
+            if (job.status === 'completed') {
+              if (thumbPollRef.current) {
+                clearInterval(thumbPollRef.current)
+                thumbPollRef.current = null
+              }
+              const reloaded = await fetchScriptDetail(detail.id)
+              setDetail(reloaded)
+              populateEditorState(reloaded)
+              setImgCacheBuster(Date.now())
+              setRenderingThumbnail(false)
+              setThumbnailRenderStatus({
+                type: 'success',
+                message: `✓ Thumbnail rendered (#${queuedJobId}) with text: "${reloaded.thumbnail_title || res.thumbnail_title}"`,
+              })
+              setTimeout(() => setThumbnailRenderStatus(null), 7000)
+            } else if (job.status === 'failed' || job.status === 'cancelled' || attempts >= 150) {
+              if (thumbPollRef.current) {
+                clearInterval(thumbPollRef.current)
+                thumbPollRef.current = null
+              }
+              setRenderingThumbnail(false)
+              setThumbnailRenderStatus({
+                type: 'error',
+                message:
+                  job.status === 'cancelled'
+                    ? `Thumbnail job #${queuedJobId} was cancelled.`
+                    : `Thumbnail job #${queuedJobId} ${job.status}. Check Queue logs for details.`,
+                jobId: queuedJobId,
+              })
+            }
+          } catch {
+            if (attempts >= 150) {
+              if (thumbPollRef.current) {
+                clearInterval(thumbPollRef.current)
+                thumbPollRef.current = null
+              }
+              setRenderingThumbnail(false)
+            }
+          }
+        }, 2000)
+        return
+      }
+
+      if (!res.script) {
+        const reloaded = await fetchScriptDetail(detail.id)
+        setDetail(reloaded)
+        populateEditorState(reloaded)
+      }
+      setImgCacheBuster(Date.now())
       setRenderingThumbnail(false)
+      setThumbnailRenderStatus({
+        type: 'success',
+        message: `✓ Thumbnail re-rendered with text: "${res.thumbnail_title}"${
+          res.has_custom_thumbnail_prompt ? ' (custom ComfyUI prompt)' : ''
+        }`,
+      })
+      setTimeout(() => {
+        setThumbnailRenderStatus(null)
+      }, 6000)
+    } catch (err) {
+      setRenderingThumbnail(false)
+      if (isDemoModeBlockedError(err)) return
+      setThumbnailRenderStatus({
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
@@ -686,6 +895,7 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
       setDetail(reloaded)
       populateEditorState(reloaded)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setDriveUploadStatus({
         type: 'error',
         message: `failed to upload ${scope === 'all' ? '' : `${scope} `}to Google Drive: ${err instanceof Error ? err.message : String(err)}`,
@@ -2054,19 +2264,40 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
                       style={{ width: '100%', fontSize: '13px' }}
                       value={editThumbnailTitle}
                       onChange={(e) => setEditThumbnailTitle(e.target.value)}
-                      placeholder="Enter text rendered on the thumbnail card (leave blank to reset to script title)..."
+                      placeholder={
+                        isExpressionScript
+                          ? "Defaults to target expression (leave blank to reset to expression)..."
+                          : isGameScript
+                          ? "Custom challenge headline (or 'A vs B' for duel; leave blank to auto-craft from challenge)..."
+                          : isRoleplayScript
+                          ? "Narrative headline or dialogue hook (e.g. 'Are you sure?'; leave blank to auto-craft)..."
+                          : isFunFactsScript
+                          ? "Discovery headline (use 'Top: Bottom' to split kicker; leave blank to auto-craft)..."
+                          : "Enter text rendered on the thumbnail card (leave blank to reset to script title)..."
+                      }
                     />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                       <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                        Tip: Use <code>:</code> to split header and main phrase (e.g. <code>Header: Main Phrase</code>). Leave empty to revert to script title.
+                        {isExpressionScript
+                          ? 'EXPRESSION Editorial (1080×1920): uses the expression itself by default. Save custom text to override or generate directly.'
+                          : isGameScript
+                          ? "GAME Playful Challenge (1080×1920): builds cards/puzzles from the script's real challenge. Custom text sets the prompt headline (or 'A vs B')."
+                          : isRoleplayScript
+                          ? 'ROLEPLAY Cinematic Storytelling (1080×1920): generates a fresh 2D poster preserving character & background continuity. Custom text sets the headline or dialogue hook.'
+                          : isFunFactsScript
+                          ? 'FUN FACTS Illustrated Discovery (1080×1920): combines crisp monumental graphics and Cartoon Knowledge artwork grounded in verified script facts.'
+                          : <>Tip: Use <code>:</code> to split header and main phrase (e.g. <code>Header: Main Phrase</code>). Leave empty to revert to script title.</>}
                       </span>
-                      <div style={{ display: 'flex', gap: '8px' }}>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="btn btn-sm btn-outline"
-                          disabled={renderingThumbnail}
+                          disabled={renderingThumbnail || savingThumbnailTitle || savingThumbnailPrompt}
                           onClick={() => {
-                            setEditThumbnailTitle(detail.thumbnail_title || detail.chalkboard_title || detail.title || '')
+                            setEditThumbnailTitle(
+                              detail.thumbnail_title ||
+                                (isExpressionScript ? detail.target_expression || '' : detail.chalkboard_title || detail.title || '')
+                            )
                             setThumbnailRenderStatus(null)
                           }}
                           title="reset thumbnail text to currently saved value"
@@ -2076,8 +2307,18 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
                         </button>
                         <button
                           type="button"
+                          className="btn btn-sm btn-outline"
+                          disabled={renderingThumbnail || savingThumbnailTitle || savingThumbnailPrompt}
+                          onClick={handleSaveThumbnailTitle}
+                          title="save thumbnail text to script JSON without rendering yet"
+                        >
+                          <Save size={12} />
+                          <span>{savingThumbnailTitle ? 'saving...' : 'save title'}</span>
+                        </button>
+                        <button
+                          type="button"
                           className="btn btn-sm btn-primary"
-                          disabled={renderingThumbnail}
+                          disabled={renderingThumbnail || savingThumbnailTitle || savingThumbnailPrompt}
                           onClick={handleRenderThumbnail}
                           title="save thumbnail text and immediately re-render the thumbnail image(s)"
                         >
@@ -2088,13 +2329,157 @@ export const ScriptDetailModal: React.FC<ScriptDetailModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Thumbnail Image Prompt Editor (ComfyUI) */}
+                  {(isExpressionScript || isGameScript || isRoleplayScript || isFunFactsScript) && (
+                    <div
+                      style={{
+                        background: 'var(--bg-main)',
+                        border: '1px solid var(--border)',
+                        borderRadius: '6px',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>
+                            thumbnail image prompt (ComfyUI)
+                          </label>
+                          <span
+                            className={`stage-badge ${
+                              detail.thumbnail_prompt_source === 'custom'
+                                ? 'done'
+                                : detail.thumbnail_prompt_source === 'generated'
+                                ? 'pending'
+                                : ''
+                            }`}
+                            style={{ fontSize: '10px' }}
+                          >
+                            {detail.thumbnail_prompt_source === 'custom'
+                              ? `custom override${detail.thumbnail_composition_family ? ` · ${detail.thumbnail_composition_family}` : ''}`
+                              : detail.thumbnail_prompt_source === 'generated'
+                              ? detail.thumbnail_requires_illustration
+                                ? `used in last render${detail.thumbnail_composition_family ? ` · ${detail.thumbnail_composition_family}` : ''}`
+                                : `100% graphic (${detail.thumbnail_composition_family || 'pillow'}) · no ComfyUI`
+                              : detail.thumbnail_requires_illustration
+                              ? `auto preview${detail.thumbnail_composition_family ? ` · ${detail.thumbnail_composition_family}` : ''}`
+                              : `100% graphic (${detail.thumbnail_composition_family || 'pillow'}) · no ComfyUI`}
+                          </span>
+                          {editThumbnailPrompt.trim() !== (detail.thumbnail_prompt || '').trim() && (
+                            <span style={{ fontSize: '11px', color: '#f59e0b' }}>● unsaved edits</span>
+                          )}
+                        </div>
+                        {editThumbnailPrompt.trim() && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline"
+                            onClick={() => copyToClipboard(editThumbnailPrompt, 'thumbnail_prompt')}
+                            title="copy thumbnail image prompt"
+                          >
+                            {copiedKey === 'thumbnail_prompt' ? <Check size={12} /> : <Copy size={12} />}
+                            <span>{copiedKey === 'thumbnail_prompt' ? 'copied' : 'copy'}</span>
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        rows={4}
+                        className="search-input"
+                        style={{ width: '100%', fontSize: '12px', lineHeight: 1.45, fontFamily: 'inherit', resize: 'vertical' }}
+                        value={editThumbnailPrompt}
+                        onChange={(e) => setEditThumbnailPrompt(e.target.value)}
+                        placeholder={
+                          detail.thumbnail_requires_illustration === false
+                            ? "This layout renders 100% in Pillow with zero ComfyUI image. Type a custom prompt here if you want to force an illustrated ComfyUI thumbnail..."
+                            : "Enter or refine the English ComfyUI visual prompt used for this thumbnail illustration..."
+                        }
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                          {isGameScript
+                            ? 'Saving a custom prompt switches GAME to the illustrated Guess It layout on render. Clear to return to automatic graphics.'
+                            : isExpressionScript
+                            ? 'Saving a custom prompt renders a ComfyUI illustration (upgrading bento contrast cards to magazine cover if needed).'
+                            : 'Shows the exact prompt used (or fallback preview) for ComfyUI. Editing skips Gemma and renders directly with your prompt.'}
+                        </span>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline"
+                            disabled={renderingThumbnail || savingThumbnailTitle || savingThumbnailPrompt}
+                            onClick={() => {
+                              setEditThumbnailPrompt(detail.thumbnail_prompt || '')
+                              setThumbnailRenderStatus(null)
+                            }}
+                            title="reset thumbnail prompt to currently saved/last-used value"
+                          >
+                            <RefreshCw size={12} />
+                            <span>reset</span>
+                          </button>
+                          {detail.has_custom_thumbnail_prompt && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline"
+                              disabled={renderingThumbnail || savingThumbnailTitle || savingThumbnailPrompt}
+                              onClick={handleClearCustomThumbnailPrompt}
+                              title="clear custom override and revert to automatic AI Art Director prompt"
+                            >
+                              <span>use auto prompt</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline"
+                            disabled={renderingThumbnail || savingThumbnailTitle || savingThumbnailPrompt}
+                            onClick={handleSaveThumbnailPrompt}
+                            title="save custom thumbnail image prompt to script JSON without rendering yet"
+                          >
+                            <Save size={12} />
+                            <span>{savingThumbnailPrompt ? 'saving...' : 'save prompt'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={renderingThumbnail || savingThumbnailTitle || savingThumbnailPrompt}
+                            onClick={handleRenderThumbnail}
+                            title="save thumbnail text & image prompt and immediately re-render with ComfyUI"
+                          >
+                            <Sparkles size={12} className={renderingThumbnail ? 'spin' : ''} />
+                            <span>{renderingThumbnail ? 're-doing thumbnail...' : 'save & re-do thumbnail'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {thumbnailRenderStatus && (
                     <div
                       className={`sheets-alert ${thumbnailRenderStatus.type}`}
-                      style={{ fontSize: '13px', marginBottom: 0 }}
+                      style={{
+                        fontSize: '13px',
+                        marginBottom: 0,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                      }}
                     >
-                      {thumbnailRenderStatus.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-                      <span>{thumbnailRenderStatus.message}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        {thumbnailRenderStatus.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+                        <span>{thumbnailRenderStatus.message}</span>
+                      </div>
+                      {thumbnailRenderStatus.jobId && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline"
+                          onClick={onClose}
+                          title="close this modal to watch live worker console in the Queue tab"
+                        >
+                          view in queue
+                        </button>
+                      )}
                     </div>
                   )}
 

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { ScriptSummary, ScriptFacets, StageState, JobStage } from '../types'
 import { fetchScriptCatalog, createJob, refreshScriptCache, toggleScriptStage } from '../api'
+import { isDemoModeBlockedError } from '../demo/config'
 
 interface ScriptListProps {
   active: boolean
@@ -159,6 +160,7 @@ export const ScriptList: React.FC<ScriptListProps> = ({
       await refreshScriptCache()
       await loadData()
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       console.error('Cache refresh failed:', err)
     } finally {
       setLoading(false)
@@ -204,6 +206,7 @@ export const ScriptList: React.FC<ScriptListProps> = ({
       clearSelection()
       onJobStarted(job.job_id)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       alert(`Batch job failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBatchActionLoading(null)
@@ -243,6 +246,10 @@ export const ScriptList: React.FC<ScriptListProps> = ({
     try {
       await toggleScriptStage(scriptId, stageKey, targetState)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) {
+        loadData()
+        return
+      }
       alert(`Could not toggle stage ${stageKey} for ${scriptId}: ${err instanceof Error ? err.message : String(err)}`)
       loadData()
     }

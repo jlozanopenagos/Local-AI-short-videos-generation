@@ -36,6 +36,7 @@ _SKINNED_RE = re.compile(
 )
 _CHAR_PHRASE_RE = re.compile(
     r"\b(?:(?:1[4-9]-year-old|1[4-9](?:-1[6-9])?-year-old|1[4-9]yo)\s+)?"
+    r"(?:(?:Mediterranean|French|Italian|Spanish|English|British|American|European|Asian|Latin|Hispanic|Black|African|Nordic)\s+)?"
     r"(?:high-school\s+senior\s+|high-school\s+student\s+|high-school\s+|young\s+|teenage\s+|senior\s+)?"
     r"(?:young\s+woman|young\s+man|woman|man|girl|boy)\b",
     re.IGNORECASE,
@@ -135,13 +136,14 @@ def enforce_skin_tone_continuity(prompt_str: str, anchors: Dict[str, Any], scene
             return prompt_str
         return _apply_skin_to_segment(prompt_str, c2_skin)
 
-    # Duo / multi-character scenes (hook, dialogue_part_3, payoff, setup, etc.)
-    split_match = _C2_SEGMENT_SPLIT_RE.search(prompt_str)
-    if split_match:
-        split_idx = split_match.start()
-    else:
-        char_matches = list(_CHAR_PHRASE_RE.finditer(prompt_str))
-        split_idx = char_matches[1].start() if len(char_matches) >= 2 else -1
+    # Duo / multi-character scenes: prefer splitting at the 2nd character phrase first
+    # so trailing placement phrases like "on the right" at the end of Character 2 never split after Character 2.
+    char_matches = list(_CHAR_PHRASE_RE.finditer(prompt_str))
+    split_idx = char_matches[1].start() if len(char_matches) >= 2 else -1
+    if split_idx <= 0:
+        split_match = _C2_SEGMENT_SPLIT_RE.search(prompt_str)
+        if split_match and _CHAR_PHRASE_RE.search(prompt_str[split_match.start():]):
+            split_idx = split_match.start()
 
     if split_idx > 0:
         seg1 = prompt_str[:split_idx]
@@ -374,11 +376,32 @@ def build_character_cast(
     c1_sents: list[str] = []
     c2_sents: list[str] = []
 
+    C1_MARKERS = ('on the left', 'char_1', 'character 1', 'primary character')
     C2_MARKERS = (
         'companion', 'peer', 'char_2', 'character 2', 'counterpart',
         'on the right', 'to his right', 'to her right', 'second character', 'secondary character',
         'beside him', 'beside her', 'next to him', 'next to her',
     )
+    _FOLLOWUP_TRAIT_RE = re.compile(
+        r"^(?:he|she|they)\s+(?:has|have|wears|wear|is\s+wearing|sports?)\b|"
+        r"\b(?:hair|ponytail|braid|curls|side-part|sideburns|tapered|eyebrows)\b",
+        re.IGNORECASE,
+    )
+    _NEW_INTRO_RE = re.compile(
+        r"^\s*(?:on the (?:left|right)\b|across from|beside\s+(?:him|her)\b)|\bis a \d{2}-year-old\b",
+        re.IGNORECASE,
+    )
+
+    def _collect_followups(target_list: list[str], start_idx: int, other_markers: tuple[str, ...]) -> None:
+        for j in range(start_idx + 1, min(len(sents), start_idx + 4)):
+            nxt = _clean_character_clause(sents[j])
+            nxt_low = nxt.lower()
+            if any(w in nxt_low for w in other_markers) or _NEW_INTRO_RE.search(nxt):
+                break
+            if any(w in nxt_low for w in CLOTHING_WORDS) or _FOLLOWUP_TRAIT_RE.search(nxt):
+                target_list.append(nxt)
+            else:
+                break
 
     for idx, s in enumerate(sents):
         s_clean = _clean_character_clause(s)
@@ -389,19 +412,11 @@ def build_character_cast(
         if any(w in s_low for w in C2_MARKERS):
             if not c2_sents:
                 c2_sents.append(s_clean)
-                if idx + 1 < len(sents):
-                    next_clean = _clean_character_clause(sents[idx + 1])
-                    next_low = next_clean.lower()
-                    if any(w in next_low for w in CLOTHING_WORDS) and not any(w in next_low for w in C2_MARKERS):
-                        c2_sents.append(next_clean)
+                _collect_followups(c2_sents, idx, C1_MARKERS)
         else:
             if not c1_sents:
                 c1_sents.append(s_clean)
-                if idx + 1 < len(sents):
-                    next_clean = _clean_character_clause(sents[idx + 1])
-                    next_low = next_clean.lower()
-                    if any(w in next_low for w in CLOTHING_WORDS) and not any(w in next_low for w in C2_MARKERS):
-                        c1_sents.append(next_clean)
+                _collect_followups(c1_sents, idx, C2_MARKERS)
 
     c1_text = ' '.join(c1_sents).strip()
     c2_text = ' '.join(c2_sents).strip()

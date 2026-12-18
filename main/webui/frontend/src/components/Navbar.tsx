@@ -1,7 +1,8 @@
 import React from 'react'
-import { Home, Cpu, LayoutGrid, Terminal, Video, FileSpreadsheet, Layers, Sun, Moon } from 'lucide-react'
+import { Home, Cpu, LayoutGrid, Terminal, Video, FileSpreadsheet, Layers, Sun, Moon, Info } from 'lucide-react'
 import type { SystemStatus, ActiveTab } from '../types'
 import { SystemCard } from './SystemCard'
+import { IS_DEMO_MODE } from '../demo/config'
 
 interface NavbarProps {
   system: SystemStatus | null
@@ -10,6 +11,7 @@ interface NavbarProps {
   onRefreshSystem: () => void
   theme: 'dark' | 'light'
   onToggleTheme: () => void
+  onOpenDemoInfo?: () => void
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -19,6 +21,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onRefreshSystem,
   theme,
   onToggleTheme,
+  onOpenDemoInfo,
 }) => {
   return (
     <header className="header">
@@ -30,7 +33,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       >
         <Video size={22} className="icon-accent" />
         <span>Shorts studio</span>
-        <span className="brand-badge">local</span>
+        <span className="brand-badge">{IS_DEMO_MODE ? 'demo' : 'local'}</span>
       </div>
 
       <nav className="nav-links" aria-label="primary navigation">
@@ -80,6 +83,18 @@ export const Navbar: React.FC<NavbarProps> = ({
       </nav>
 
       <div className="header-status">
+        {IS_DEMO_MODE && onOpenDemoInfo && (
+          <button
+            type="button"
+            className="demo-nav-pill"
+            onClick={onOpenDemoInfo}
+            title="View portfolio demo info and local setup instructions"
+          >
+            <Info size={14} />
+            <span>Portfolio Demo · Local Setup</span>
+          </button>
+        )}
+
         {/* Dual Theme Switcher */}
         <button
           className="theme-toggle-btn"

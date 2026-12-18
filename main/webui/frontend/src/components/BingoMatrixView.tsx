@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { ScriptSummary } from '../types'
 import { fetchScripts, refreshScriptCache } from '../api'
+import { isDemoModeBlockedError } from '../demo/config'
 
 export type BingoColor = 'grey' | 'red' | 'yellow' | 'orange' | 'green'
 
@@ -82,6 +83,10 @@ export const BingoMatrixView: React.FC<BingoMatrixViewProps> = ({ onSelectScript
       try {
         await refreshScriptCache()
       } catch (err) {
+        if (isDemoModeBlockedError(err)) {
+          setIsRefreshing(false)
+          return
+        }
         console.error('Failed to refresh cache:', err)
       }
     } else {

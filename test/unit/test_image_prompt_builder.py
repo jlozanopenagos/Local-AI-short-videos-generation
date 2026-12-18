@@ -645,6 +645,122 @@ class TestCulturalWorldAtlas(unittest.TestCase):
         self.assertIn("rich deep brown skin", right_part)
         self.assertNotIn("fair peach skin", right_part)
 
+    def test_hyphenated_eye_colors_and_fr06_duo_skin_tone_continuity(self):
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.core.prompt_builder import sanitize_and_style_prompt
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.visual.common import (
+            build_character_cast,
+            enforce_skin_tone_continuity,
+        )
+
+        # 1. Compound hyphenated eye colors (hazel-green, espresso-brown) must leave zero dangling hyphen prefixes
+        styled = sanitize_and_style_prompt(
+            "A 19-year-old young woman with warm hazel-green eyes and dark espresso-brown eyes."
+        )
+        self.assertNotIn("hazel-expressive", styled.lower())
+        self.assertNotIn("espresso-expressive", styled.lower())
+        self.assertIn("expressive 2D animated eyes", styled)
+
+        # 2. FR06-style male/male duo with "on the right" placement must keep separate skin tones cleanly
+        gp_fr06 = (
+            "Inside a historic rugby locker room. "
+            "On the LEFT, a 19-year-old Mediterranean young man (Julien) with consistent golden-olive tan skin "
+            "wears a navy-and-burgundy rugby jersey. "
+            "On the RIGHT, a 19-year-old French young man (Thomas) with consistent fair ivory-peach skin "
+            "wears a navy-and-burgundy rugby jersey under a green track vest."
+        )
+        anchors = build_character_cast(
+            gp_fr06,
+            speakers_gender={"PERSON_ONE": "male", "PERSON_TWO": "male"},
+            video_type="ROLEPLAY",
+        ).to_dict()
+        hook_prompt = (
+            "Medium-wide shot of one 19-year-old Mediterranean young man with golden-olive tan skin on the left, "
+            "and one 19-year-old French young man with golden-olive tan skin on the right, both in a cramped locker room."
+        )
+        fixed = enforce_skin_tone_continuity(hook_prompt, anchors, scene_key="hook")
+        self.assertNotIn("The character has", fixed)
+        idx_french = fixed.find("19-year-old French young man")
+        self.assertGreater(idx_french, 0)
+        self.assertIn("golden-olive tan skin", fixed[:idx_french])
+        self.assertIn("fair ivory-peach skin", fixed[idx_french:])
+
+    def test_fr06_state_json_has_all_six_non_empty_sections(self):
+        fr06_path = H.MAIN_DIR / "state" / "french" / "roleplay" / "script_FR06.json"
+        if not fr06_path.is_file():
+            self.skipTest("script_FR06.json not present in workspace")
+        data = json.loads(fr06_path.read_text(encoding="utf-8"))
+        parsed = json.loads(data["script_text"])
+        for key in ("hook", "dialogue_part_1", "dialogue_part_2", "dialogue_part_3", "dialogue_part_4", "payoff"):
+            self.assertTrue(str(parsed.get(key) or "").strip(), f"FR06 missing section {key}")
+
+    def test_multi_sentence_character_cast_preserves_hair_and_wardrobe(self):
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.visual.common.cast import build_character_cast
+
+        gp = (
+            "On the LEFT, positioned across the bench edge and standing visibly taller at 6'1\" (185 cm), is a 19-year-old "
+            "Mediterranean young man with consistent golden-olive tan skin. He has short jet-black textured hair with clean "
+            "tapered sides and a neat side-part. He wears a slightly mud-streaked navy-and-burgundy collared striped rugby jersey "
+            "over tailored dark charcoal athletic shorts. "
+            "On the RIGHT, is a 19-year-old French young man with consistent fair ivory-peach skin. He has short textured "
+            "chestnut-brown hair with a clean-cut neckline. He wears a matching collared navy-and-burgundy rugby team jersey "
+            "under an open forest-green padded sideline track vest and dark navy training trousers."
+        )
+        cast = build_character_cast(
+            gp,
+            speakers_gender={"PERSON_ONE": "male", "PERSON_TWO": "male"},
+            video_type="ROLEPLAY",
+        )
+        self.assertIn("jet-black textured hair", cast.char1_desc)
+        self.assertIn("navy-and-burgundy collared striped rugby jersey", cast.char1_desc)
+        self.assertIn("chestnut-brown hair", cast.char2_desc)
+        self.assertIn("forest-green padded sideline track vest", cast.char2_desc)
+        self.assertIn("dark navy training trousers", cast.char2_desc)
+
+    def test_sanitizer_strips_double_glued_legacy_style_tails(self):
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.core.prompt_builder import sanitize_and_style_prompt
+
+        noisy = (
+            "A 19-year-old Mediterranean young man in a historic rugby locker room. "
+            "Clean modern 2D cartoon narrative illustration, stylized 2D animation art style, vibrant flat colors, "
+            "bold outlines, expressive 19-year-old young adult character design, pure text-free visual illustration."
+            "Clean modern 2D cartoon narrative illustration, stylized 2D animation art style, vibrant flat colors, "
+            "bold outlines, expressive high-school student character design (approx. 15-16 years old, NOT a child). "
+            "(high-school student protagonist, thematic costume, NO young children, NO watermark)"
+        )
+        cleaned = sanitize_and_style_prompt(noisy)
+        self.assertEqual(cleaned.count("Clean modern 2D cartoon narrative illustration"), 1)
+        self.assertNotIn("15-16", cleaned)
+        self.assertNotIn("NOT a child", cleaned)
+        self.assertNotIn("NO watermark", cleaned)
+
+    def test_strip_off_camera_partner_clauses_preserves_eyeline_and_drops_absent_character(self):
+        # pyrefly: ignore[missing-import]
+        from _C_image_generation.core.prompt_builder import _strip_off_camera_partner_clauses
+
+        raw = (
+            "Solo 50mm 3/4 angled waist-up shot of one 19-year-old young man with golden-olive tan skin. "
+            "He is turned 3/4 right looking off-camera toward conversation partner. "
+            "One 19-year-old young woman with fair ivory-peach skin and emerald-green cardigan is strictly off-camera."
+        )
+        cleaned = _strip_off_camera_partner_clauses(raw)
+        self.assertIn("looking off-camera toward conversation partner", cleaned)
+        self.assertNotIn("young woman", cleaned)
+        self.assertNotIn("emerald-green cardigan", cleaned)
+        self.assertNotIn("strictly off-camera", cleaned)
+
+        raw_while = (
+            "Solo 35mm knees-up 3/4 dynamic motion shot of one 19-year-old young man gesturing boldly, "
+            "while the other 19-year-old young man with chestnut hair is strictly off-camera."
+        )
+        cleaned_while = _strip_off_camera_partner_clauses(raw_while)
+        self.assertIn("gesturing boldly", cleaned_while)
+        self.assertNotIn("chestnut hair", cleaned_while)
+        self.assertNotIn("strictly off-camera", cleaned_while)
+
 
 class TestScriptVisualContracts(unittest.TestCase):
     REFERENCE_IDS = {"EE01", "FG01", "IR01", "SF01"}

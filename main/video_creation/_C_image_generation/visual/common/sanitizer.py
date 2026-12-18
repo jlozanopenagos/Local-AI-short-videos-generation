@@ -77,15 +77,18 @@ def sanitize_and_style_prompt(prompt: str, allow_gift_box: bool = False, strip_f
 
     text = prompt.strip()
 
-    # Strip existing appended style_mandate tail (legacy, shortened LLM echo, or current) for 100% idempotency
-    text = re.sub(
+    # Strip existing appended style_mandate tail(s) (legacy, shortened LLM echo, double-glued, or current) for 100% idempotency
+    _tail_re = re.compile(
         r"\.?\s*Clean modern 2D cartoon narrative illustration,\s*"
         r"(?:stylized 2D animation art style|vibrant flat colors|bold outlines).*?"
-        r"(?:\((?:high-school student protagonist|thematic setting visible)[^)]*\)|pure text-free visual illustration)\.?$",
-        "",
-        text,
+        r"(?:\((?:high-school student protagonist|thematic setting visible|[^)]*NO\s+watermark)[^)]*\)|pure text-free visual illustration)\.?$",
         flags=re.DOTALL | re.IGNORECASE,
     )
+    for _ in range(3):
+        stripped_text = _tail_re.sub("", text)
+        if stripped_text == text:
+            break
+        text = stripped_text
     text = re.sub(
         r"\((?:high-school student protagonist|thematic setting visible)[^)]*\)\.?\s*",
         "",
@@ -283,7 +286,7 @@ def sanitize_and_style_prompt(prompt: str, allow_gift_box: bool = False, strip_f
     # 4b2. Enforce expressive 2D animated eyes with white sclera & dark pupils (scrub colored irises AND dot-eye triggers like "simple black cartoon eyes")
     _ANIMATED_EYES_PHRASE = "expressive 2D animated eyes with clean white sclera, dark pupils, defined eyelids, and bright catchlights"
     text = re.sub(
-        r"\b(?:(?:bright|lively|clear|expressive|warm|dark|deep|light|vibrant|sparkling|piercing|large|big)\s*,?\s*)*(?:emerald(?:\s+green)?|green|blue|sky-?blue|ice-?blue|hazel|amber|golden|brown|dark-?brown|chestnut|grey|gray|turquoise|violet)\s+(?:(?:animated|stylized|2d)\s+)*(?:cartoon\s+)?eyes\b",
+        r"\b(?:(?:bright|lively|clear|expressive|warm|dark|deep|light|vibrant|sparkling|piercing|large|big)\s*,?\s*)*(?:(?:hazel|espresso|chocolate|warm|dark|light|deep|emerald|sky|ice|sea|forest|honey|golden|amber|chestnut|mahogany)-)?(?:emerald(?:\s+green)?|green|blue|hazel|amber|golden|brown|chestnut|grey|gray|turquoise|violet)\s+(?:(?:animated|stylized|2d)\s+)*(?:cartoon\s+)?eyes\b",
         _ANIMATED_EYES_PHRASE,
         text,
         flags=re.IGNORECASE,

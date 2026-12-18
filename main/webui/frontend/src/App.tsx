@@ -7,8 +7,11 @@ import { JobQueueView } from './components/JobQueueView'
 import { GoogleSheetsSyncView } from './components/GoogleSheetsSyncView'
 import { MassAssetsCreationView } from './components/MassAssetsCreationView'
 import { BingoMatrixView } from './components/BingoMatrixView'
+import { DemoWelcomeModal } from './components/DemoWelcomeModal'
+import { LocalOnlyActionModal } from './components/LocalOnlyActionModal'
 import type { SystemStatus, Job, ActiveTab } from './types'
 import { fetchSystemStatus, fetchJobs } from './api'
+import { IS_DEMO_MODE, subscribeDemoBlockedAction, type DemoBlockedEvent } from './demo/config'
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home')
@@ -25,6 +28,29 @@ export function App() {
   const [jobs, setJobs] = useState<Job[]>([])
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
+  const [showDemoWelcome, setShowDemoWelcome] = useState<boolean>(() => {
+    if (!IS_DEMO_MODE) return false
+    try {
+      return !sessionStorage.getItem('shorts_studio_demo_welcome_seen')
+    } catch {
+      return true
+    }
+  })
+  const [blockedDemoAction, setBlockedDemoAction] = useState<DemoBlockedEvent | null>(null)
+
+  useEffect(() => {
+    if (!IS_DEMO_MODE) return
+    return subscribeDemoBlockedAction((evt) => setBlockedDemoAction(evt))
+  }, [])
+
+  const handleCloseDemoWelcome = () => {
+    setShowDemoWelcome(false)
+    try {
+      sessionStorage.setItem('shorts_studio_demo_welcome_seen', '1')
+    } catch {
+      // ignore storage failure
+    }
+  }
 
   // Sync theme attribute to documentElement
   useEffect(() => {
@@ -67,9 +93,11 @@ export function App() {
   }, [loadSystem, loadJobs])
 
   // Adaptive status polling:
+  // - Disabled in GitHub Pages static demo mode (data is an immutable snapshot)
   // - Active job running/queued: poll system & jobs every 4s
-  // - Idle (no active jobs): poll system status every 30s (skipping when tab is hidden), no redundant /api/jobs spam
+  // - Idle (no active jobs): poll system status every 30s (skipping when tab is hidden)
   useEffect(() => {
+    if (IS_DEMO_MODE) return
     const intervalMs = hasActiveJob ? 4000 : 30000
     const timer = setInterval(() => {
       if (document.hidden && !hasActiveJob) return
@@ -83,6 +111,7 @@ export function App() {
 
   // Refresh once when tab regains focus
   useEffect(() => {
+    if (IS_DEMO_MODE) return
     const onVisibilityChange = () => {
       if (!document.hidden) {
         loadSystem()
@@ -142,6 +171,7 @@ export function App() {
         onRefreshSystem={loadSystem}
         theme={theme}
         onToggleTheme={toggleTheme}
+        onOpenDemoInfo={() => setShowDemoWelcome(true)}
       />
 
       <main className="main-content" aria-label="Main workspace">
@@ -218,6 +248,17 @@ export function App() {
             }}
             onJobStarted={handleJobStarted}
           />
+        )}
+
+        {/* GitHub Pages Portfolio Demo Modals */}
+        {IS_DEMO_MODE && (
+          <>
+            <DemoWelcomeModal open={showDemoWelcome} onClose={handleCloseDemoWelcome} />
+            <LocalOnlyActionModal
+              event={blockedDemoAction}
+              onClose={() => setBlockedDemoAction(null)}
+            />
+          </>
         )}
       </main>
     </div>

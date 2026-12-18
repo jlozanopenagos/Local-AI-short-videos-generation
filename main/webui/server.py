@@ -4,6 +4,7 @@ webui/server.py — FastAPI application factory, CORS setup, and router mounting
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from contextlib import asynccontextmanager
 
@@ -26,13 +27,42 @@ from webui.settings import STATIC_DIR, WEBUI_DEV_MODE
 from webui.routers import system, scripts, media, jobs, sheets, drive
 
 
+def _is_harmless_win_disconnect(context: dict) -> bool:
+    """Returns True for Windows Proactor WinError 10054 noise in _call_connection_lost."""
+    exc = context.get("exception")
+    if not isinstance(exc, ConnectionResetError) or getattr(exc, "winerror", None) != 10054:
+        return False
+    msg = str(context.get("message", ""))
+    handle_repr = repr(context.get("handle", ""))
+    return "_call_connection_lost" in msg or "_call_connection_lost" in handle_repr
+
+
 def create_app(base_dir: Path | None = None) -> FastAPI:
     """Builds and configures the FastAPI application."""
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        loop = None
+        prev_handler = None
+        installed = False
+        if sys.platform == "win32":
+            loop = asyncio.get_running_loop()
+            prev_handler = loop.get_exception_handler()
+
+            def _win_disconnect_handler(active_loop: asyncio.AbstractEventLoop, context: dict) -> None:
+                if _is_harmless_win_disconnect(context):
+                    return
+                if prev_handler is not None:
+                    prev_handler(active_loop, context)
+                else:
+                    active_loop.default_exception_handler(context)
+
+            loop.set_exception_handler(_win_disconnect_handler)
+            installed = True
         try:
             yield
         finally:
+            if installed and loop is not None:
+                loop.set_exception_handler(prev_handler)
             await run_in_threadpool(app.state.job_manager.close)
 
     app = FastAPI(

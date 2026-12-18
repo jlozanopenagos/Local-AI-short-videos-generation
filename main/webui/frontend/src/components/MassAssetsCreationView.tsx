@@ -16,13 +16,18 @@ import {
   FileText,
   Video,
   CloudUpload,
-  FileJson
+  FileJson,
+  Eye,
+  RefreshCw,
+  LayoutGrid,
+  Rows3
 } from 'lucide-react'
 import type {
   JobStage,
   SystemStatus,
   ValidatedScriptId,
   ScriptCatalogResponse,
+  ScriptVisualAssetsItem,
   VoiceProvider,
   ElevenLabsModelId,
   ElevenLabsStatus,
@@ -32,10 +37,13 @@ import {
   createJob,
   validateScriptIds,
   fetchScriptCatalog,
+  fetchBatchVisualAssets,
+  getMediaUrl,
   fetchElevenLabsStatus,
   saveElevenLabsKey,
   estimateVoiceCredits,
 } from '../api'
+import { IS_DEMO_MODE, isDemoModeBlockedError } from '../demo/config'
 
 interface MassAssetsCreationViewProps {
   system: SystemStatus | null
@@ -56,8 +64,12 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
   // Collection Mode
   const [collectionMode, setCollectionMode] = useState<CollectionMode>('text')
 
-  // Textarea input
-  const [rawIdInput, setRawIdInput] = useState<string>('')
+  // Textarea input (prefill with curated snapshot IDs in GitHub Pages portfolio demo)
+  const [rawIdInput, setRawIdInput] = useState<string>(
+    IS_DEMO_MODE
+      ? 'EE01, EG01, ER01, EF01, FE01, FG01, FR01, FF04, IE01, IG01, IR01, IF01, SE01, SG27, SR01, SF01'
+      : ''
+  )
 
   // Validated items
   const [validatedItems, setValidatedItems] = useState<ValidatedScriptId[]>([])
@@ -65,6 +77,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
 
   // Options
   const [forceRegenerate, setForceRegenerate] = useState<boolean>(false)
+  const [keepGeneralPrompt, setKeepGeneralPrompt] = useState<boolean>(true)
   const [seed, setSeed] = useState('')
   const [accent, setAccent] = useState('')
   const [voiceEngine, setVoiceEngine] = useState('')
@@ -81,6 +94,15 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
   const [combineBatchJson, setCombineBatchJson] = useState<boolean>(true)
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  // Visual assets browser state (Thumbnails grid vs Images by script row)
+  const [showVisualAssets, setShowVisualAssets] = useState<boolean>(false)
+  const [visualMode, setVisualMode] = useState<'thumbnails' | 'images'>('thumbnails')
+  const [visualItems, setVisualItems] = useState<ScriptVisualAssetsItem[]>([])
+  const [loadingVisuals, setLoadingVisuals] = useState<boolean>(false)
+  const [visualError, setVisualError] = useState<string | null>(null)
+  const [lightboxItem, setLightboxItem] = useState<{ scriptId: string; title: string; url: string } | null>(null)
+  const visualSequence = useRef(0)
 
   // CSV file loading state
   const [csvFileName, setCsvFileName] = useState<string | null>(null)
@@ -144,6 +166,52 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
     [validatedItems]
   )
 
+  const loadVisualAssets = useCallback(async (idsToLoad: string[]) => {
+    const req = ++visualSequence.current
+    if (!idsToLoad.length) {
+      setVisualItems([])
+      setVisualError(null)
+      setLoadingVisuals(false)
+      return
+    }
+    setLoadingVisuals(true)
+    setVisualError(null)
+    try {
+      const res = await fetchBatchVisualAssets(idsToLoad)
+      if (req === visualSequence.current) {
+        setVisualItems(res.items)
+      }
+    } catch (err) {
+      if (req === visualSequence.current) {
+        setVisualError(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      if (req === visualSequence.current) {
+        setLoadingVisuals(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!validIds.length) {
+      setShowVisualAssets(false)
+      setVisualItems([])
+      return
+    }
+    if (showVisualAssets) {
+      void loadVisualAssets(validIds)
+    }
+  }, [showVisualAssets, validIds, loadVisualAssets])
+
+  useEffect(() => {
+    if (!lightboxItem) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxItem(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lightboxItem])
+
   // Fetch ElevenLabs status when voice stage is selected
   useEffect(() => {
     if (targetStage !== 'voice') return
@@ -181,6 +249,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
       const st = await fetchElevenLabsStatus(true)
       setElevenLabsStatus(st)
     } catch (err) {
+      if (isDemoModeBlockedError(err)) return
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
       setSavingElevenLabsKey(false)
@@ -378,12 +447,15 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
 
     try {
       const options: Record<string, unknown> = { force: replaceExisting }
-      if (targetStage === 'images' && seed) {
-        const seedValue = Number(seed)
-        if (!Number.isSafeInteger(seedValue) || seedValue < 1) {
-          throw new Error('Image seed must be a positive whole number.')
+      if (targetStage === 'images') {
+        options.preserve_general_prompt = keepGeneralPrompt
+        if (seed) {
+          const seedValue = Number(seed)
+          if (!Number.isSafeInteger(seedValue) || seedValue < 1) {
+            throw new Error('Image seed must be a positive whole number.')
+          }
+          options.seed = seedValue
         }
-        options.seed = seedValue
       }
       if (targetStage === 'voice') {
         if (accent.trim()) options.accent = accent.trim()
@@ -404,20 +476,40 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
       const job = await createJob(targetStage, targetIds, options)
       onJobStarted(job.job_id)
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err))
       setIsSubmitting(false)
+      if (isDemoModeBlockedError(err)) return
+      setErrorMessage(err instanceof Error ? err.message : String(err))
     }
   }
 
   const comfyOnline = system?.comfyui?.status === 'online' || (system as any)?.comfy?.status === 'online'
   const llmOnline = system?.llm?.status === 'online'
+  const thumbnailCategoryCounts = useMemo(() => {
+    const counts = { expression: 0, game: 0, roleplay: 0, fun_facts: 0 }
+    for (const item of validatedItems) {
+      if (!item.exists) continue
+      const t = (item.type || '').toLowerCase()
+      const c2 = item.id.length >= 2 ? item.id.charAt(1).toUpperCase() : ''
+      if (t.includes('expression') || c2 === 'E') counts.expression += 1
+      else if (t.includes('game') || c2 === 'G') counts.game += 1
+      else if (t.includes('roleplay') || c2 === 'R') counts.roleplay += 1
+      else if (t.includes('fun') || c2 === 'F') counts.fun_facts += 1
+    }
+    return counts
+  }, [validatedItems])
+  const thumbnailsNeedComfy =
+    targetStage === 'thumbnails' &&
+    (validIds.length === 0 ||
+      thumbnailCategoryCounts.expression > 0 ||
+      thumbnailCategoryCounts.roleplay > 0 ||
+      thumbnailCategoryCounts.fun_facts > 0)
   const voiceUsesLocal =
     targetStage === 'voice' &&
     (voiceProvider === 'local' || (voiceProvider === 'auto' && (creditEstimate ? creditEstimate.local_count > 0 : true)))
   const voiceUsesElevenLabs =
     targetStage === 'voice' &&
     (voiceProvider === 'elevenlabs' || (voiceProvider === 'auto' && (creditEstimate ? creditEstimate.elevenlabs_count > 0 : true)))
-  const isComfyRequired = targetStage === 'images' || voiceUsesLocal
+  const isComfyRequired = targetStage === 'images' || voiceUsesLocal || thumbnailsNeedComfy
 
   return (
     <section className="mass-creation-container" aria-label="Mass asset creation">
@@ -514,7 +606,7 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
             <div className="option-content">
               <div className="option-title">thumbnail image</div>
               <div className="option-desc">
-                High-contrast vertical title card thumbnails (576x1024, 9:16) for YouTube Shorts.
+                Category-native 1080×1920 (9:16) Shorts thumbnails via Local AI Art Director + ComfyUI + editorial typography (Expression, Game, Roleplay &amp; Fun Facts).
               </div>
             </div>
             <div className="option-stage-pill">stage F</div>
@@ -867,6 +959,16 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
               </div>
 
               <div className="chips-actions">
+                {validIds.length > 0 && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showVisualAssets ? 'btn-primary' : 'btn-outline'}`}
+                    onClick={() => setShowVisualAssets((prev) => !prev)}
+                  >
+                    <Eye size={14} />
+                    <span>{showVisualAssets ? 'Hide visual assets' : 'View visual assets'}</span>
+                  </button>
+                )}
                 {invalidItems.length > 0 && (
                   <button className="btn btn-outline btn-sm" style={{ color: 'var(--warning)', borderColor: 'var(--warning-border)' }} onClick={handleRemoveInvalid}>
                     Remove {invalidItems.length} invalid
@@ -943,6 +1045,197 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
         )}
       </div>
 
+      {/* Visual Assets Browser (Thumbnails Grid vs Scene Images by Script Row) */}
+      {showVisualAssets && validIds.length > 0 && (
+        <div className="mass-step-card visual-assets-card">
+          <div className="step-header-with-actions">
+            <div className="step-badge-row">
+              <Eye size={18} className="icon-accent" />
+              <span className="step-heading">visual assets</span>
+              <span className="visual-assets-meta">
+                {loadingVisuals
+                  ? 'Loading...'
+                  : visualMode === 'thumbnails'
+                    ? `${visualItems.filter((i) => Boolean(i.thumbnail_path)).length} / ${visualItems.length} thumbnails`
+                    : `${visualItems.length} script(s)`}
+              </span>
+            </div>
+
+            <div className="visual-controls-group">
+              <div className="mode-tabs" role="tablist" aria-label="Visual asset type">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={visualMode === 'thumbnails'}
+                  className={`mode-tab visual-mode-btn ${visualMode === 'thumbnails' ? 'active' : ''}`}
+                  onClick={() => setVisualMode('thumbnails')}
+                >
+                  <LayoutGrid size={14} />
+                  <span>Thumbnails</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={visualMode === 'images'}
+                  className={`mode-tab visual-mode-btn ${visualMode === 'images' ? 'active' : ''}`}
+                  onClick={() => setVisualMode('images')}
+                >
+                  <Rows3 size={14} />
+                  <span>Images</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => void loadVisualAssets(validIds)}
+                disabled={loadingVisuals}
+                title="Refresh visual assets from disk"
+              >
+                <RefreshCw size={13} className={loadingVisuals ? 'spin' : ''} />
+                <span>Refresh</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setShowVisualAssets(false)}
+                title="Close visual assets viewer"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+
+          {visualError && (
+            <div className="sheets-alert error">
+              <AlertTriangle size={16} />
+              <span>{visualError}</span>
+            </div>
+          )}
+
+          {visualMode === 'thumbnails' ? (
+            <div className="visual-thumbnails-grid">
+              {visualItems.map((item) => {
+                const thumbUrl = item.thumbnail_path
+                  ? getMediaUrl(item.thumbnail_path, item.thumbnail_mtime)
+                  : ''
+                return (
+                  <div key={item.id} className="visual-thumb-card">
+                    {thumbUrl ? (
+                      <button
+                        type="button"
+                        className="visual-thumb-media"
+                        onClick={() =>
+                          setLightboxItem({
+                            scriptId: item.id,
+                            title: `${item.id} — Thumbnail`,
+                            url: thumbUrl,
+                          })
+                        }
+                        title={`Inspect ${item.id} thumbnail`}
+                      >
+                        <img src={thumbUrl} alt={`${item.id} thumbnail`} loading="lazy" />
+                      </button>
+                    ) : (
+                      <div className="visual-missing-placeholder">
+                        <ImageIcon size={22} />
+                        <span>No thumbnail</span>
+                      </div>
+                    )}
+                    <div className="visual-thumb-footer">
+                      <button
+                        type="button"
+                        className="visual-id-link"
+                        onClick={() => onSelectScript(item.id)}
+                        title={`Open ${item.id} script details`}
+                      >
+                        <span>{item.id}</span>
+                        <ExternalLink size={11} />
+                      </button>
+                      {item.type && <span className="visual-type-pill">{item.type}</span>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="visual-images-rows">
+              {visualItems.map((item) => {
+                const readyCount = item.scenes.filter((s) => Boolean(s.image_file)).length
+                return (
+                  <div key={item.id} className="visual-image-row">
+                    <div className="visual-row-header">
+                      <div className="visual-row-title-group">
+                        <button
+                          type="button"
+                          className="visual-id-link"
+                          onClick={() => onSelectScript(item.id)}
+                          title={`Open ${item.id} script details`}
+                        >
+                          <span>{item.id}</span>
+                          <ExternalLink size={12} />
+                        </button>
+                        {item.language && item.type && (
+                          <span className="visual-type-pill">
+                            {item.language}/{item.type}
+                          </span>
+                        )}
+                      </div>
+                      <span className="visual-assets-meta">
+                        {readyCount} / {item.scenes.length} image(s)
+                      </span>
+                    </div>
+
+                    {item.scenes.length > 0 ? (
+                      <div className="visual-scene-strip">
+                        {item.scenes.map((sc) => {
+                          const imgUrl = sc.image_file ? getMediaUrl(sc.image_file, sc.mtime) : ''
+                          return (
+                            <div key={`${item.id}-${sc.scene_type}`} className="visual-scene-card">
+                              {imgUrl ? (
+                                <button
+                                  type="button"
+                                  className="visual-thumb-media"
+                                  onClick={() =>
+                                    setLightboxItem({
+                                      scriptId: item.id,
+                                      title: `${item.id} — ${sc.label}`,
+                                      url: imgUrl,
+                                    })
+                                  }
+                                  title={`Inspect ${item.id} (${sc.label})`}
+                                >
+                                  <img
+                                    src={imgUrl}
+                                    alt={`${item.id} ${sc.label}`}
+                                    loading="lazy"
+                                  />
+                                </button>
+                              ) : (
+                                <div className="visual-missing-placeholder compact">
+                                  <ImageIcon size={18} />
+                                  <span>Missing</span>
+                                </div>
+                              )}
+                              <span className="visual-scene-label" title={sc.label}>
+                                {sc.label}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div className="visual-empty-row">No scene images found for {item.id}.</div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* STEP 3: Execution Settings & Launch */}
       <div className="mass-step-card">
         <div className="step-badge-row">
@@ -977,10 +1270,26 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
           )}
 
           {targetStage === 'images' && (
-            <label>
-              Image seed (optional)
-              <input className="search-input" type="number" min="1" step="1" value={seed} onChange={(e) => setSeed(e.target.value)} />
-            </label>
+            <>
+              <label className="checkbox-label highlight">
+                <input
+                  type="checkbox"
+                  checked={keepGeneralPrompt}
+                  onChange={(event) => setKeepGeneralPrompt(event.target.checked)}
+                />
+                <span className="checkbox-text">
+                  <strong>Keep saved General Prompt</strong>
+                  <span className="checkbox-hint">
+                    Preserves any custom General Prompt already saved on each script and regenerates all scene
+                    prompts &amp; images from it (even when replacing existing assets).
+                  </span>
+                </span>
+              </label>
+              <label>
+                Image seed (optional)
+                <input className="search-input" type="number" min="1" step="1" value={seed} onChange={(e) => setSeed(e.target.value)} />
+              </label>
+            </>
           )}
           {targetStage === 'voice' && (
             <>
@@ -1107,6 +1416,48 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
               </select>
             </label>
           )}
+          {targetStage === 'thumbnails' && (
+            <div
+              style={{
+                background: 'var(--bg-main)',
+                border: '1px solid var(--border)',
+                borderRadius: '8px',
+                padding: '10px 12px',
+                fontSize: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              <div>
+                <strong>Unified Thumbnail Pipeline (1080×1920, single PNG per script):</strong>{' '}
+                {llmOnline ? (
+                  <span style={{ color: '#10b981' }}>
+                    Gemma online — generates art-direction briefs first, then unloads VRAM before ComfyUI.
+                  </span>
+                ) : (
+                  <span style={{ color: '#f59e0b' }}>
+                    Gemma on-demand — starts automatically for category briefs, then stops before ComfyUI.
+                  </span>
+                )}
+              </div>
+              <div style={{ color: 'var(--text-muted)' }}>
+                <strong>ComfyUI:</strong>{' '}
+                <span style={{ color: comfyOnline ? '#10b981' : '#f59e0b', fontWeight: 600 }}>
+                  {comfyOnline ? 'Online' : 'Offline'}
+                </span>
+                {' · '}Used for illustrated <code>EXPRESSION</code>, <code>ROLEPLAY</code>, and visual <code>FUN FACTS</code> / <code>Guess It</code> cards. Pure graphic challenges render directly in Pillow.
+              </div>
+              {validIds.length > 0 && (
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
+                  <span className="brand-badge">Expression: {thumbnailCategoryCounts.expression}</span>
+                  <span className="brand-badge">Game: {thumbnailCategoryCounts.game}</span>
+                  <span className="brand-badge">Roleplay: {thumbnailCategoryCounts.roleplay}</span>
+                  <span className="brand-badge">Fun Facts: {thumbnailCategoryCounts.fun_facts}</span>
+                </div>
+              )}
+            </div>
+          )}
           {targetStage === 'exercise_json' && (
             <>
               <div
@@ -1190,7 +1541,45 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
                 {isSubmitting ? 'Queueing job...' : 'Queue job'}
               </button>
             </div>
-          </section>
+            {/* Enlarged Visual Asset Lightbox */}
+      {lightboxItem && (
+        <div
+          className="visual-lightbox-backdrop"
+          onClick={() => setLightboxItem(null)}
+        >
+          <div
+            className="visual-lightbox-content"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="visual-lightbox-header">
+              <strong>{lightboxItem.title}</strong>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => {
+                    const sid = lightboxItem.scriptId
+                    setLightboxItem(null)
+                    onSelectScript(sid)
+                  }}
+                >
+                  <ExternalLink size={13} />
+                  <span>Open script details</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => setLightboxItem(null)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+            <img src={lightboxItem.url} alt={lightboxItem.title} className="visual-lightbox-img" />
+          </div>
+        </div>
+      )}
+    </section>
         </div>
       </div>
 
@@ -1253,6 +1642,44 @@ export const MassAssetsCreationView: React.FC<MassAssetsCreationViewProps> = ({
                 {savingElevenLabsKey ? 'Saving...' : 'Save Key to .env'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Enlarged Visual Asset Lightbox */}
+      {lightboxItem && (
+        <div
+          className="visual-lightbox-backdrop"
+          onClick={() => setLightboxItem(null)}
+        >
+          <div
+            className="visual-lightbox-content"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="visual-lightbox-header">
+              <strong>{lightboxItem.title}</strong>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => {
+                    const sid = lightboxItem.scriptId
+                    setLightboxItem(null)
+                    onSelectScript(sid)
+                  }}
+                >
+                  <ExternalLink size={13} />
+                  <span>Open script details</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => setLightboxItem(null)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+            <img src={lightboxItem.url} alt={lightboxItem.title} className="visual-lightbox-img" />
           </div>
         </div>
       )}

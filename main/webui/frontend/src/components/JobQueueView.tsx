@@ -2,6 +2,7 @@ import React from 'react'
 import { Terminal, RefreshCw, XCircle, CheckCircle, Clock, AlertTriangle, Ban } from 'lucide-react'
 import type { Job, JobStatus } from '../types'
 import { cancelJob } from '../api'
+import { IS_DEMO_MODE, isDemoModeBlockedError } from '../demo/config'
 
 interface JobQueueViewProps {
   jobs: Job[]
@@ -42,6 +43,12 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
 
     let cancelled = false
     setLiveLogs(activeJob.logs || [])
+
+    if (IS_DEMO_MODE) {
+      return () => {
+        cancelled = true
+      }
+    }
 
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const wsUrl = `${wsProto}//${window.location.host}/ws/jobs/${activeJob.job_id}`
@@ -104,6 +111,10 @@ export const JobQueueView: React.FC<JobQueueViewProps> = ({
       onCancelJob?.(jobId)
       onRefresh()
     } catch (err) {
+      if (isDemoModeBlockedError(err)) {
+        setLiveLogs(jobs.find((j) => j.job_id === jobId)?.logs || [])
+        return
+      }
       setCancelError(`Could not cancel job #${jobId}: ${err instanceof Error ? err.message : String(err)}. Try again.`)
     } finally {
       setCancelling(null)

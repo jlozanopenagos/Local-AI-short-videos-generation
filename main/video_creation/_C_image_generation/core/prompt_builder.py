@@ -65,6 +65,37 @@ _CROPPED_SCENES = frozenset({
     "hook", "setup", "discovery", "example", "payoff",
     "answer", "dialogue_part_1", "dialogue_part_2",
 })
+_SOLO_ROLEPLAY_SCENES = frozenset({"dialogue_part_1", "dialogue_part_2", "dialogue_part_4"})
+_OFF_CAMERA_PARTNER_SENT_RE = re.compile(
+    r"\b(?:is|are|remains?|stays?)\s+(?:strictly\s+)?off[- ]camera\b",
+    re.IGNORECASE,
+)
+_WHILE_OFF_CAMERA_CLAUSE_RE = re.compile(
+    r",?\s*\bwhile\s+(?:the\s+other\s+|one\s+|a\s+|his\s+|her\s+)?[^.]*?"
+    r"\b(?:is|are|remains?|stays?)\s+(?:strictly\s+)?off[- ]camera\b[^.]*",
+    re.IGNORECASE,
+)
+
+
+def _strip_off_camera_partner_clauses(prompt_str: str) -> str:
+    """Removes descriptions of an absent second character marked 'is (strictly) off-camera'
+    while preserving solo eyeline cues like 'looking off-camera toward conversation partner'."""
+    if not prompt_str:
+        return ""
+    cleaned_sents = []
+    for sent in re.split(r"(?<=[.!?])\s+", prompt_str.strip()):
+        s = _WHILE_OFF_CAMERA_CLAUSE_RE.sub("", sent).strip()
+        if not s:
+            continue
+        if _OFF_CAMERA_PARTNER_SENT_RE.search(s) and not re.search(
+            r"\blooking\s+off[- ]camera\b", s, re.IGNORECASE
+        ):
+            continue
+        s = re.sub(r"\s{2,}", " ", s).strip()
+        if s and s[-1] not in ".!?":
+            s += "."
+        cleaned_sents.append(s)
+    return " ".join(cleaned_sents).strip()
 
 
 def _extract_shared_story_context(
@@ -881,6 +912,8 @@ class VisualPromptBuilder:
         allow_gift_box = is_present_heteronym_topic(topic=topic, label=label)
         for sec_key, raw_prompt in storyboard_dict.items():
             prompt_str = raw_prompt.strip()
+            if video_type.strip().upper() == "ROLEPLAY" and sec_key in _SOLO_ROLEPLAY_SCENES:
+                prompt_str = _strip_off_camera_partner_clauses(prompt_str)
             # Only append continuity summary if prompt completely lacks character description
             has_character = any(w in prompt_str.lower() for w in ["student", "teen", "protagonist", "character", "girl", "boy", "actor", "actress", "man", "woman"])
             if not has_character and anchors.get("continuity_summary"):
